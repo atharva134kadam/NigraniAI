@@ -43,23 +43,27 @@ const Retention = (() => {
     return `${Math.max(1, m)} min`;
   }
 
-  /* ---------- rule templates ---------- */
-  const TYPES = {
-    erasure: { group: "On request", label: "Erasure request", desc: `Erase a ${term("singular", {lower: true})}'s data within a set time of their request, and check every step was done.` },
-    age: { group: "After a period", label: "Delete or review after a period", desc: "Delete, anonymise or review records a set time after a date column." },
-    legal_minimum: { group: "Kept for legal reasons", label: "Legal minimum", desc: "Records that must be kept for at least a set time, e.g. tax records. Flags delete rules that would remove them too early." },
-    inactivity: { group: "Inactive accounts", label: "Inactive accounts", desc: `Erase ${term("plural", {lower: true})} after a period without activity, with advance notice.` },
-  };
+  /* ---------- rule templates (built at render time so term() uses current CLIENT) ---------- */
+  function getTYPES() {
+    return {
+      erasure: { group: "On request", label: "Erasure request", desc: `Erase a ${term("singular", {lower: true})}'s data within a set time of their request, and check every step was done.` },
+      age: { group: "After a period", label: "Delete or review after a period", desc: "Delete, anonymise or review records a set time after a date column." },
+      legal_minimum: { group: "Kept for legal reasons", label: "Legal minimum", desc: "Records that must be kept for at least a set time, e.g. tax records. Flags delete rules that would remove them too early." },
+      inactivity: { group: "Inactive accounts", label: "Inactive accounts", desc: `Erase ${term("plural", {lower: true})} after a period without activity, with advance notice.` },
+    };
+  }
   const GROUP_ORDER = ["On request", "After a period", "Kept for legal reasons", "Inactive accounts"];
-  const STEPS = {
-    anonymise_profile: { label: "Anonymise profile", check: "profile_anonymised", desc: `Name becomes “Erased ${term("singular")}”` },
-    replace_email: { label: "Replace email", check: "email_replaced", desc: "Email replaced with a placeholder" },
-    remove_phone: { label: "Remove phone", check: "phone_removed", desc: "Phone number removed" },
-    marketing_off: { label: "Turn marketing off", check: "marketing_off", desc: "Marketing consent set to off" },
-    delete_addresses: { label: "Delete addresses", check: "addresses_deleted", desc: "Saved addresses deleted" },
-    delete_wishlist: { label: "Delete wishlist", check: "wishlist_deleted", desc: "Wishlist deleted" },
-    revoke_sessions: { label: "Revoke sessions", check: "sessions_revoked", desc: "All active sessions revoked" },
-  };
+  function getSTEPS() {
+    return {
+      anonymise_profile: { label: "Anonymise profile", check: "profile_anonymised", desc: `Name becomes “Erased ${term("singular")}”` },
+      replace_email: { label: "Replace email", check: "email_replaced", desc: "Email replaced with a placeholder" },
+      remove_phone: { label: "Remove phone", check: "phone_removed", desc: "Phone number removed" },
+      marketing_off: { label: "Turn marketing off", check: "marketing_off", desc: "Marketing consent set to off" },
+      delete_addresses: { label: "Delete addresses", check: "addresses_deleted", desc: "Saved addresses deleted" },
+      delete_wishlist: { label: "Delete wishlist", check: "wishlist_deleted", desc: "Wishlist deleted" },
+      revoke_sessions: { label: "Revoke sessions", check: "sessions_revoked", desc: "All active sessions revoked" },
+    };
+  }
   const ACTIONS = { delete: "Delete", anonymise: "Anonymise", review: "Review" };
   const GUARDRAIL_TABLES = { activity_logs: ["logged_at", "ingested_at"], database_logs: ["logged_at", "ingested_at"] };
 
@@ -183,7 +187,7 @@ const Retention = (() => {
   const clockLabel = (r) => r.clock_label || { expires_at: "they expire", created_at: "they were created", logged_at: "they were logged", added_at: "they were added" }[r.clock_column] || r.clock_column;
   function sentence(r) {
     switch (r.type) {
-      case "erasure": return `Erase a ${term("singular", {lower: true})}'s data within ${tok(periodText(r.keep))} of their erasure request: ${(r.steps || []).map((s) => tok(STEPS[s]?.label || s)).join(" ")}.`;
+      case "erasure": return `Erase a ${term("singular", {lower: true})}'s data within ${tok(periodText(r.keep))} of their erasure request: ${(r.steps || []).map((s) => tok(getSTEPS()[s]?.label || s)).join(" ")}.`;
       case "age": return `${ACTIONS[r.action] || "Delete"} ${tok(r.name)} ${tok(periodText(r.keep))} after ${esc(clockLabel(r))}${r.filter_column ? ` (only where ${esc(r.filter_column)} is ${esc(r.filter_value)})` : ""}.`;
       case "legal_minimum": return `Keep ${tok(r.name)} for at least ${tok(periodText(r.keep))} after ${esc(clockLabel(r))}.`;
       case "inactivity": return `Erase ${term("plural", {lower: true})} inactive for ${tok(periodText(r.keep))}, notifying them ${tok(plural(r.notice_hours || 0, "hour"))} before.`;
@@ -360,13 +364,13 @@ const Retention = (() => {
         ${reqs.length ? `
           <div class="cp-chips rt-pad">${[["all", "All"], ...Object.entries(ER_STATUS).map(([k, [, l]]) => [k, l])].filter(([k]) => k === "all" || counts[k]).map(([k, l]) => `<button class="cp-chip${S.erFilter === k ? " on" : ""}" data-er-filter="${k}">${esc(l)} · ${num(counts[k])}</button>`).join("")}</div>
           <div class="cp-tablewrap"><table class="cp-ctable">
-            <thead><tr><th>${term("singular")}</th><th>Requested (IST)</th><th>Due by</th><th>Status</th>${steps.map((s) => `<th class="center" title="${esc(STEPS[s]?.desc || "")}">${esc(STEPS[s]?.label || s)}</th>`).join("")}<th>Still held</th></tr></thead>
+            <thead><tr><th>${term("singular")}</th><th>Requested (IST)</th><th>Due by</th><th>Status</th>${steps.map((s) => `<th class="center" title="${esc(getSTEPS()[s]?.desc || "")}">${esc(getSTEPS()[s]?.label || s)}</th>`).join("")}<th>Still held</th></tr></thead>
             <tbody>${shown.map((x) => `<tr><td><b>${term("singular")} #${esc(x.id)}</b></td><td class="nowrap">${esc(ist(x.requested_at))}</td><td class="nowrap">${esc(ist(x.due_at))}</td><td>${pill(ER_STATUS[x.status] || ["", x.status])}</td>
-              ${steps.map((s) => `<td class="center">${mark(x.checks[STEPS[s]?.check])}</td>`).join("")}<td>${esc(remain(x))}</td></tr>`).join("")}</tbody>
+              ${steps.map((s) => `<td class="center">${mark(x.checks[getSTEPS()[s]?.check])}</td>`).join("")}<td>${esc(remain(x))}</td></tr>`).join("")}</tbody>
           </table></div>`
         : `<div class="rt-empty">
             <div><b>No ${term("singular", {lower: true})} has asked for erasure yet.</b><p>When one does, this table tracks the request against its ${esc(periodText(er?.keep))} deadline and checks each step on the live data, without showing any personal data:</p></div>
-            <ol class="rt-steps">${steps.map((s) => `<li><b>${esc(STEPS[s]?.label || s)}</b><span>${esc(STEPS[s]?.desc || "")}</span></li>`).join("")}</ol>
+            <ol class="rt-steps">${steps.map((s) => `<li><b>${esc(getSTEPS()[s]?.label || s)}</b><span>${esc(getSTEPS()[s]?.desc || "")}</span></li>`).join("")}</ol>
             <p class="muted">Orders and payments are kept as tax records; reviews and notifications are kept (open items in the data inventory).</p>
           </div>`}
       </section>
@@ -387,8 +391,8 @@ const Retention = (() => {
   function scheduleHtml() {
     const pol = P(), rules = pol.rules.map((r, i) => ({ r, i })), locks = Baseline.get(render)?.retention || {};
     const group = (g) => {
-      const list = rules.filter(({ r }) => TYPES[r.type]?.group === g);
-      const fresh = S.newRule && TYPES[S.newRule.type].group === g ? [S.newRule] : [];
+      const list = rules.filter(({ r }) => getTYPES()[r.type]?.group === g);
+      const fresh = S.newRule && getTYPES()[S.newRule.type].group === g ? [S.newRule] : [];
       if (!list.length && !fresh.length) return "";
       return `<div class="panel cp-rgroup"><h3>${esc(g)}</h3>
         ${fresh.map((r) => `<div class="cp-rule editing new">${ruleForm(r, true)}</div>`).join("")}
@@ -471,7 +475,7 @@ const Retention = (() => {
             <input name="filter_value" type="text" placeholder="value" value="${esc(r.filter_value ?? "")}" aria-label="Filter value"></span></label>` : "");
     }
     return `<form class="cp-redit" data-rule="${esc(r.id)}" data-new="${isNew ? 1 : 0}">
-      ${isNew ? `<p class="cp-newlabel">New rule · ${esc(TYPES[r.type].label)}</p>` : ""}
+      ${isNew ? `<p class="cp-newlabel">New rule · ${esc(getTYPES()[r.type].label)}</p>` : ""}
       ${lock ? Baseline.note(`${esc(lock.why)} This rule always applies and its legal reference is fixed; you can make the period stricter and point it at your own tables.`) : ""}
       <div class="cp-rfields">${fields}${r.type === "erasure" || r.type === "inactivity" ? text("name", "Rule name", r.name) : ""}
         ${text("ref", "Legal reference", r.ref, true, ro)}</div>

@@ -108,7 +108,8 @@ document.addEventListener("click", (e) => {
   if (btn) setTheme(btn.dataset.themeSet || btn.dataset.themePref);
 });
 // Load saved theme (from localStorage or account preferences)
-const saved = localStorage.getItem("theme");
+let saved;
+try { saved = localStorage.getItem("theme"); } catch { saved = null; }
 setTheme(saved || document.documentElement.dataset.theme || "light");
 
 /* ---------- Auth (Supabase GoTrue) ---------- */
@@ -175,13 +176,13 @@ $("pwToggle").onclick = () => {
   $("pwToggle").classList.toggle("on", show);
 };
 
-function signedIn(s, silent = false) {
+async function signedIn(s, silent = false) {
   session = s; store(s); scheduleRefresh(s);
   if (silent) return;
   document.activeElement?.blur?.(); // close any browser autofill popup on the login form
   $("loginView").hidden = true; $("appView").hidden = false;
-  // Load client profile (for dynamic labels)
-  loadClient();
+  // Load client profile (for dynamic labels) — wait for it before first draw
+  await loadClient();
   // Profile, role and saved preferences (theme, start page, live updates).
   const start = Account.init();
   const linked = location.hash.slice(1); // a refresh or a bookmarked #view opens that view

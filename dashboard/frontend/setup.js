@@ -181,7 +181,7 @@ const Setup = (() => {
             <ul class="disc-list">${(d.personal_columns || []).map(c => `<li>${esc(c.table)}.${esc(c.column)} — ${esc(c.kind)} (${c.confidence}%)</li>`).join("")}</ul>
           </details>
           <details><summary>Suggested principal table</summary>
-            <p>${d.principal_candidates?.map(p => `<button class="btn ghost sm" data-principal="${esc(p.table)}" onclick="Setup.pickPrincipal('${esc(p.table)}')">${esc(p.table)}</button> (${p.reason})`).join(" ")}</p>
+            <p>${d.principal_candidates?.map(p => `<button class="btn ghost sm" data-principal="${esc(p.table)}" onclick="Setup.pickPrincipal('${esc(p.table)}')">${esc(p.table)}</button> (${esc(p.reason)})`).join(" ")}</p>
           </details>
         </div>`;
     },
@@ -368,7 +368,7 @@ const Setup = (() => {
           <section class="panel"><h3>Consent columns</h3><p>${Object.entries(d.entity_map?.erasure || {}).filter(([k]) => k !== "anonymised_name").map(([k, v]) => `${k}: ${v || "not stored"}`).join(", ")}</p></section>
           <section class="panel"><h3>Purposes & Retention</h3><p>${(d.policy?.purposes || []).length} purposes, ${(d.retention?.rules || []).length} retention rules</p></section>
           <section class="panel"><h3>Logs</h3><p>${d.log_mapping?.source === "log_service" ? "Log Service" : "Guardrail tables"}</p></section>
-          ${S.draft.baseline ? `<section class="panel ${S.draft.baseline.ok ? "ok" : "warn"}"><h3>Baseline check</h3><p>${S.draft.baseline.ok ? "✓ All legal minimums satisfied" : "⚠ Issues: " + (S.draft.baseline.issues || []).join(", ")}</p></section>` : ""}
+          ${S.draft.baseline ? `<section class="panel ${S.draft.baseline.ok ? "ok" : "warn"}"><h3>Baseline check</h3><p>${S.draft.baseline.ok ? "✓ All legal minimums satisfied" : "⚠ Issues: " + (S.draft.baseline.issues || []).map(esc).join(", ")}</p></section>` : ""}
         </div>`;
     },
   };
