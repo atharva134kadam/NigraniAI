@@ -1,0 +1,109 @@
+[
+  {
+    "id": "ecommerce",
+    "name": "E-commerce",
+    "description": "Online retail with customers, orders, payments and reviews",
+    "principal_label": { "singular": "Customer", "plural": "Customers" },
+    "purposes": [
+      { "id": "fulfilment", "name": "Order fulfilment", "description": "Process, pack and deliver orders", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["contact", "address", "order_history"] },
+      { "id": "marketing", "name": "Marketing", "description": "Promotional emails and recommendations", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact", "preferences"] },
+      { "id": "support", "name": "Customer support", "description": "Handle queries, returns and complaints", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["contact", "order_history", "communication"] },
+      { "id": "analytics", "name": "Analytics", "description": "Aggregate usage and sales analytics", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["behavioural", "aggregated"] }
+    ],
+    "table_hints": [
+      { "pattern": "customers?", "purpose": "fulfilment", "on_erasure": "anonymise" },
+      { "pattern": "orders?", "purpose": "fulfilment", "on_erasure": "keep" },
+      { "pattern": "payments?", "purpose": "fulfilment", "on_erasure": "keep" },
+      { "pattern": "addresses?", "purpose": "fulfilment", "on_erasure": "delete" },
+      { "pattern": "wishlist", "purpose": "fulfilment", "on_erasure": "delete" },
+      { "pattern": "reviews?", "purpose": "analytics", "on_erasure": "report" }
+    ],
+    "retention": [
+      { "id": "E1", "name": "Erasure request", "type": "erasure", "table_pattern": "customers", "keep": { "n": 30, "unit": "days" }, "action": "anonymise", "legal": true, "ref": "DPDP Act s.8(7), s.12(3), Rule 8", "needs_legal_review": false },
+      { "id": "A1", "name": "Session tokens", "type": "age", "table_pattern": "auth_refresh_tokens", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "ref": "Security best practice", "needs_legal_review": false },
+      { "id": "A2", "name": "Notifications review", "type": "age", "table_pattern": "notifications", "keep": { "n": 180, "unit": "days" }, "action": "review", "legal": false, "ref": "Internal policy", "needs_legal_review": false },
+      { "id": "A3", "name": "Log deletion", "type": "age", "table_pattern": "activity_logs", "keep": { "n": 18, "unit": "months" }, "action": "delete", "legal": false, "ref": "DPDP Rules Rule 8(3)", "needs_legal_review": false },
+      { "id": "L1", "name": "Orders & payments (tax)", "type": "legal_minimum", "table_pattern": "orders|payments", "keep": { "n": 8, "unit": "years" }, "action": "keep", "legal": true, "ref": "CGST Act s.36", "needs_legal_review": true },
+      { "id": "L2", "name": "Log minimum (1 year)", "type": "legal_minimum", "table_pattern": "activity_logs", "keep": { "n": 1, "unit": "years" }, "action": "keep", "legal": true, "ref": "DPDP Rules 2025 Rule 8(3)", "needs_legal_review": true },
+      { "id": "I1", "name": "Inactive accounts", "type": "inactivity", "table_pattern": "customers", "keep": { "n": 3, "unit": "years" }, "action": "anonymise", "legal": false, "ref": "DPDP Rules Rule 8(1)-(2), Third Schedule", "needs_legal_review": true }
+    ],
+    "extra_detectors": []
+  },
+  {
+    "id": "healthcare",
+    "name": "Healthcare",
+    "description": "Clinic or hospital with patients, appointments, prescriptions and medical records",
+    "principal_label": { "singular": "Patient", "plural": "Patients" },
+    "purposes": [
+      { "id": "treatment", "name": "Medical treatment", "description": "Appointments, prescriptions, lab results", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["health", "contact", "identity"] },
+      { "id": "billing", "name": "Billing & insurance", "description": "Invoices, insurance claims, payments", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["financial", "contact"] },
+      { "id": "compliance", "name": "Regulatory compliance", "description": "Medical records retention, reporting", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["health", "identity"] },
+      { "id": "reminders", "name": "Appointment reminders", "description": "SMS/email reminders for upcoming appointments", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact"] }
+    ],
+    "table_hints": [
+      { "pattern": "patients?", "purpose": "treatment", "on_erasure": "anonymise" },
+      { "pattern": "appointments?", "purpose": "treatment", "on_erasure": "keep" },
+      { "pattern": "prescriptions?", "purpose": "treatment", "on_erasure": "keep" },
+      { "pattern": "lab_results?", "purpose": "treatment", "on_erasure": "keep" },
+      { "pattern": "invoices?", "purpose": "billing", "on_erasure": "keep" }
+    ],
+    "retention": [
+      { "id": "E1", "name": "Erasure request", "type": "erasure", "table_pattern": "patients", "keep": { "n": 30, "unit": "days" }, "action": "anonymise", "legal": true, "ref": "DPDP Act s.8(7), s.12(3), Rule 8", "needs_legal_review": false },
+      { "id": "A1", "name": "Session tokens", "type": "age", "table_pattern": "patient_logins", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "ref": "Security best practice", "needs_legal_review": false },
+      { "id": "L1", "name": "Medical records (treatment)", "type": "legal_minimum", "table_pattern": "appointments|prescriptions|lab_results", "keep": { "n": 7, "unit": "years" }, "action": "keep", "legal": true, "ref": "Indian Medical Council Regulations 2002, 1.3.1", "needs_legal_review": true },
+      { "id": "L2", "name": "Invoices (tax)", "type": "legal_minimum", "table_pattern": "invoices", "keep": { "n": 8, "unit": "years" }, "action": "keep", "legal": true, "ref": "CGST Act s.36", "needs_legal_review": true },
+      { "id": "L3", "name": "Log minimum (1 year)", "type": "legal_minimum", "table_pattern": "activity_logs", "keep": { "n": 1, "unit": "years" }, "action": "keep", "legal": true, "ref": "DPDP Rules 2025 Rule 8(3)", "needs_legal_review": true }
+    ],
+    "extra_detectors": []
+  },
+  {
+    "id": "fintech",
+    "name": "Fintech",
+    "description": "Lending, payments or wealth platform with KYC, transactions and accounts",
+    "principal_label": { "singular": "Customer", "plural": "Customers" },
+    "purposes": [
+      { "id": "kyc", "name": "KYC & onboarding", "description": "Identity verification, risk assessment", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["identity", "government_id", "financial"] },
+      { "id": "transactions", "name": "Transaction processing", "description": "Payments, transfers, lending", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["financial", "transaction"] },
+      { "id": "compliance", "name": "Regulatory compliance", "description": "AML, KYC records, reporting", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["identity", "financial"] },
+      { "id": "marketing", "name": "Product offers", "description": "Personalised financial product recommendations", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact", "preferences", "financial_profile"] }
+    ],
+    "table_hints": [
+      { "pattern": "customers?", "purpose": "kyc", "on_erasure": "anonymise" },
+      { "pattern": "accounts?", "purpose": "transactions", "on_erasure": "keep" },
+      { "pattern": "transactions?", "purpose": "transactions", "on_erasure": "keep" },
+      { "pattern": "kyc_documents?", "purpose": "kyc", "on_erasure": "keep" }
+    ],
+    "retention": [
+      { "id": "E1", "name": "Erasure request", "type": "erasure", "table_pattern": "customers", "keep": { "n": 30, "unit": "days" }, "action": "anonymise", "legal": true, "ref": "DPDP Act s.8(7), s.12(3), Rule 8", "needs_legal_review": false },
+      { "id": "A1", "name": "Session tokens", "type": "age", "table_pattern": "auth_refresh_tokens", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "ref": "Security best practice", "needs_legal_review": false },
+      { "id": "L1", "name": "KYC & transaction records", "type": "legal_minimum", "table_pattern": "kyc_documents|transactions|accounts", "keep": { "n": 10, "unit": "years" }, "action": "keep", "legal": true, "ref": "PMLA, RBI KYC Master Direction", "needs_legal_review": true },
+      { "id": "L2", "name": "Log minimum (1 year)", "type": "legal_minimum", "table_pattern": "activity_logs", "keep": { "n": 1, "unit": "years" }, "action": "keep", "legal": true, "ref": "DPDP Rules 2025 Rule 8(3)", "needs_legal_review": true }
+    ],
+    "extra_detectors": []
+  },
+  {
+    "id": "edtech",
+    "name": "EdTech",
+    "description": "Learning platform with students, courses, progress and assessments",
+    "principal_label": { "singular": "Student", "plural": "Students" },
+    "purposes": [
+      { "id": "learning", "name": "Learning delivery", "description": "Courses, content, progress tracking", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["education", "contact", "behavioural"] },
+      { "id": "assessment", "name": "Assessment & certification", "description": "Quizzes, exams, certificates", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["education", "identity"] },
+      { "id": "parental", "name": "Parental oversight", "description": "Progress reports to parents/guardians", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact", "education"] },
+      { "id": "analytics", "name": "Platform analytics", "description": "Usage patterns, course effectiveness", "legal_basis": "legitimate_use", "consent_type": "notice", "data_categories": ["behavioural", "aggregated"] }
+    ],
+    "table_hints": [
+      { "pattern": "students?", "purpose": "learning", "on_erasure": "anonymise" },
+      { "pattern": "enrollments?", "purpose": "learning", "on_erasure": "keep" },
+      { "pattern": "assessments?", "purpose": "assessment", "on_erasure": "keep" },
+      { "pattern": "certificates?", "purpose": "assessment", "on_erasure": "keep" }
+    ],
+    "retention": [
+      { "id": "E1", "name": "Erasure request", "type": "erasure", "table_pattern": "students", "keep": { "n": 30, "unit": "days" }, "action": "anonymise", "legal": true, "ref": "DPDP Act s.8(7), s.12(3), Rule 8", "needs_legal_review": false },
+      { "id": "A1", "name": "Session tokens", "type": "age", "table_pattern": "student_logins", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "ref": "Security best practice", "needs_legal_review": false },
+      { "id": "L1", "name": "Certificates & transcripts", "type": "legal_minimum", "table_pattern": "certificates|transcripts", "keep": { "n": 30, "unit": "years" }, "action": "keep", "legal": true, "ref": "UGC/AICTE regulations", "needs_legal_review": true },
+      { "id": "L2", "name": "Log minimum (1 year)", "type": "legal_minimum", "table_pattern": "activity_logs", "keep": { "n": 1, "unit": "years" }, "action": "keep", "legal": true, "ref": "DPDP Rules 2025 Rule 8(3)", "needs_legal_review": true }
+    ],
+    "extra_detectors": []
+  }
+]

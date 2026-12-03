@@ -13,8 +13,23 @@ let session = null, currentView = "dashboard", firstShow = true;
 let ME = null;
 const can = (action) => !!ME && (ME.root || ME.allowed.includes(action));
 // The action each section needs before it appears in the navigation.
-const VIEW_ACTION = { dashboard: "dashboard:View", telemetry: "telemetry:ReadLogs", consent: "consent:ReadFindings", retention: "retention:ReadSchedule", breach: "breach:ReadSignals", anomaly: "breach:ReadSignals", ai: "ai:Ask", iam: null, usage: null, readiness: null, evidence: null, datamap: "datamap:Read", account: null };
+const VIEW_ACTION = { dashboard: "dashboard:View", telemetry: "telemetry:ReadLogs", consent: "consent:ReadFindings", retention: "retention:ReadSchedule", breach: "breach:ReadSignals", anomaly: "breach:ReadSignals", ai: "ai:Ask", iam: null, usage: null, readiness: null, evidence: null, datamap: "datamap:Read", account: null, setup: "setup:Read" };
 const canUsage = () => can("usage:ViewOwnUsage") || can("usage:ViewAllUsage");
+
+// Client profile (from /api/client): {name, industry, template, principal_label}
+let CLIENT = null;
+async function loadClient() {
+  try {
+    const base = ((window.COMPLIANCE_CONFIG || {}).CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
+    const r = await fetch(`${base}/api/client`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` } });
+    if (r.ok) CLIENT = await r.json();
+  } catch {}
+  CLIENT ||= { name: "ShopSmart", principal_label: { singular: "Customer", plural: "Customers" } };
+}
+function term(form, opts = {}) { // "singular" | "plural"
+  const w = CLIENT?.principal_label?.[form] || (form === "singular" ? "Customer" : "Customers");
+  return opts.lower ? w.toLowerCase() : w;
+}
 // The DPDP baseline (/api/dpdp-baseline): what the law fixes in each rule set. Consent, Retention, Breach and
 // Anomaly lock those items: they stay on, keep their legal reference, and can be made stricter but not weaker.
 // The server enforces the same limits on every save.
@@ -35,7 +50,15 @@ const Baseline = (() => {
   return { load, get, tag, note, sevAllowed };
 })();
 function applyAccess() {
-  document.querySelectorAll("#nav [data-view]").forEach((b) => (b.hidden = b.dataset.view === "iam" ? !(can("iam:ListUsers") || can("iam:ListPolicies")) : b.dataset.view === "usage" ? !canUsage() : b.dataset.view === "readiness" ? !(can("readiness:Read") || can("readiness:Run")) : b.dataset.view === "evidence" ? !(can("readiness:Read") || can("readiness:VerifyIntegrity") || can("readiness:ExportEvidence")) : !!VIEW_ACTION[b.dataset.view] && !can(VIEW_ACTION[b.dataset.view])));
+  document.querySelectorAll("#nav [data-view]").forEach((b) => {
+    const v = b.dataset.view;
+    b.hidden = v === "iam" ? !(can("iam:ListUsers") || can("iam:ListPolicies"))
+      : v === "usage" ? !canUsage()
+      : v === "readiness" ? !(can("readiness:Read") || can("readiness:Run"))
+      : v === "evidence" ? !(can("readiness:Read") || can("readiness:VerifyIntegrity") || can("readiness:ExportEvidence"))
+      : v === "setup" ? !can("setup:Read")
+      : !!VIEW_ACTION[v] && !can(VIEW_ACTION[v]);
+  });
   // body.deny-<service>-<Action> for every action not allowed; style.css hides the matching controls.
   const cls = [...document.body.classList].filter((c) => !c.startsWith("deny-"));
   document.body.className = cls.join(" ");
@@ -43,7 +66,7 @@ function applyAccess() {
   if (ME && VIEW_ACTION[currentView] && !can(VIEW_ACTION[currentView])) show(firstAllowed());
   if (ME && currentView === "usage" && !canUsage()) show(firstAllowed());
   billingBanner();
-  if ($("wsName")) $("wsName").textContent = ME?.client?.name || "";
+  if ($("wsName")) $("wsName").textContent = CLIENT?.name || ME?.client?.name || "";
   if (ME && currentView === "datamap") DataMap.access();
   if (ME && currentView === "evidence") Evidence.access();
   if (ME && typeof Dashboard !== "undefined") Dashboard.access();
@@ -70,16 +93,23 @@ async function rest(path, params = {}) {
 }
 
 /* ---------- Theme ---------- */
-function setTheme(t) {
+function setTheme(t, fromPref = false) {
   document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("theme", t); } catch {}
-  document.querySelectorAll("[data-theme-set]").forEach((b) => {
-    const on = b.dataset.themeSet === t;
+  if (!fromPref) { try { localStorage.setItem("theme", t); } catch {} }
+  document.querySelectorAll("[data-theme-set], [data-theme-pref]").forEach((b) => {
+    const val = b.dataset.themeSet || b.dataset.themePref;
+    const on = val === t;
     b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
   });
 }
-document.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => setTheme(b.dataset.themeSet)));
-setTheme(document.documentElement.dataset.theme || "light");
+// Event delegation: works for dynamically created buttons (account menu)
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-theme-set], [data-theme-pref]");
+  if (btn) setTheme(btn.dataset.themeSet || btn.dataset.themePref);
+});
+// Load saved theme (from localStorage or account preferences)
+const saved = localStorage.getItem("theme");
+setTheme(saved || document.documentElement.dataset.theme || "light");
 
 /* ---------- Auth (Supabase GoTrue) ---------- */
 const LS_KEY = "comp_session";
@@ -150,6 +180,8 @@ function signedIn(s, silent = false) {
   if (silent) return;
   document.activeElement?.blur?.(); // close any browser autofill popup on the login form
   $("loginView").hidden = true; $("appView").hidden = false;
+  // Load client profile (for dynamic labels)
+  loadClient();
   // Profile, role and saved preferences (theme, start page, live updates).
   const start = Account.init();
   const linked = location.hash.slice(1); // a refresh or a bookmarked #view opens that view
@@ -168,7 +200,7 @@ async function signOut() {
 $("logoutBtn").onclick = signOut;
 
 /* ---------- Navigation ---------- */
-const TITLES = { dashboard: "Dashboard", telemetry: "Log Telemetry", consent: "Consent & Purpose", retention: "Retention", breach: "Breach Response", anomaly: "Anomaly detection", ai: "AI Assistant", iam: "Access management", usage: "Usage & plan", readiness: "DPDP readiness", evidence: "Evidence & audit", datamap: "Data map", account: "Account" };
+const TITLES = { dashboard: "Dashboard", telemetry: "Log Telemetry", consent: "Consent & Purpose", retention: "Retention", breach: "Breach Response", anomaly: "Anomaly detection", ai: "AI Assistant", iam: "Access management", usage: "Usage & plan", readiness: "DPDP readiness", evidence: "Evidence & audit", datamap: "Data map", account: "Account", setup: "Setup" };
 // An unpaid invoice shows on every page (with Pay now for people who may see billing).
 function billingBanner() {
   const el = $("billBanner"), bl = ME?.billing;
@@ -185,7 +217,7 @@ function show(view, opts = {}) {
   $("viewTitle").textContent = TITLES[view];
   Object.keys(TITLES).forEach((v) => ($(`view-${v}`).hidden = v !== view));
   $("tStatus").hidden = view !== "telemetry";
-  $("live").closest("label").hidden = view === "account" || view === "ai" || view === "iam" || view === "readiness" || view === "evidence";
+  $("live").closest("label").hidden = view === "account" || view === "ai" || view === "iam" || view === "readiness" || view === "evidence" || view === "setup";
   Latency.sync();
   billingBanner();
   if (view === "usage" && ME && !canUsage()) return show(firstAllowed(), { replace: true });
@@ -206,6 +238,7 @@ function show(view, opts = {}) {
   else if (view === "readiness") Readiness.show();
   else if (view === "evidence") Evidence.show();
   else if (view === "datamap") DataMap.show();
+  else if (view === "setup") Setup.show();
 }
 document.querySelectorAll("#nav button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
 window.addEventListener("popstate", () => {

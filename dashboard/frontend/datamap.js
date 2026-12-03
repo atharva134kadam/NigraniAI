@@ -18,7 +18,7 @@ const DataMap = (() => {
 
   const CAT = {
     contact: { label: "Contact", color: "#0ea5e9" }, address: { label: "Address", color: "#10b981" }, identity: { label: "Identity", color: "#8b5cf6" },
-    financial: { label: "Financial", color: "#f59e0b" }, credentials: { label: "Credentials", color: "#ef4444" }, "customer content": { label: "Customer content", color: "#ec4899" },
+    financial: { label: "Financial", color: "#f59e0b" }, credentials: { label: "Credentials", color: "#ef4444" }, "customer content": { label: `${term("singular")} content`, color: "#ec4899" },
     device: { label: "Device / network", color: "#64748b" }, "government ID": { label: "Government ID", color: "#dc2626" }, transaction: { label: "Transaction", color: "#14b8a6" }, "linked to a person": { label: "Linked to a person", color: "#94a3b8" },
   };
   const catOf = (c) => CAT[c] || { label: c, color: "#94a3b8" };
@@ -434,7 +434,7 @@ const DataMap = (() => {
         ${ps.map((p) => pol.includes(p.id) ? `<td><label class="dm-check fixed" title="From the consent policy (edit it in Consent & Purpose)"><input type="checkbox" checked disabled><i></i></label></td>`
           : `<td><label class="dm-check"><input type="checkbox" data-tbl="${esc(t.table)}" data-p="${esc(p.id)}" ${v.purposes.includes(p.id) ? "checked" : ""} ${dis}><i></i></label></td>`).join("")}</tr>`;
     }).join("");
-    const procCats = ["identity", "contact", "address", "financial", "credentials", "customer content", "device"];
+    const procCats = ["identity", "contact", "address", "financial", "credentials", `${term("singular", {lower: true})} content`, "device"];
     const det = Object.fromEntries((d.processors || []).map((p) => [p.id, p.detected]));
     const procRows = dr.processors.map((p, i) => `<article class="dm-proc">
         <div class="dm-pgrid">

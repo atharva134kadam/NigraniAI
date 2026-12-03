@@ -12,7 +12,7 @@ const AI = (() => {
 
   const SOURCES = {
     logs: { label: "Logs", desc: "7-day log activity, errors, HTTP status, services", get: () => Dashboard.context(), need: "telemetry:ReadLogs" },
-    consent: { label: "Consent", desc: "Policy, rules, issues, customer consent status", get: () => Consent.context(), need: "consent:ReadFindings" },
+    consent: { label: "Consent", desc: `Policy, rules, issues, ${term("singular", {lower: true})} consent status`, get: () => Consent.context(), need: "consent:ReadFindings" },
     retention: { label: "Retention", desc: "Schedule, deadlines, erasure requests, inactivity", get: () => Retention.context(), need: "retention:ReadSchedule" },
     breach: { label: "Breach", desc: "Detectors, signals, incidents and their clocks", get: () => Breach.context(), need: "breach:ReadSignals" },
     evidence: { label: "Evidence", desc: "Record integrity, the chain, seals, evidence packs, log retention", get: () => Evidence.context(), need: ["readiness:Read", "readiness:VerifyIntegrity", "readiness:ExportEvidence"] },
@@ -31,7 +31,7 @@ const AI = (() => {
     Investigate: [
       ["Which services produce the most errors, and when did they spike?", "logs"],
       ["Are any of the open breach signals a real personal data breach?", "breach"],
-      ["Which customers have the most consent findings, and what rules do they break?", "consent"],
+      [`Which ${term("plural", {lower: true})} have the most consent findings, and what rules do they break?`, "consent"],
       ["Why are 26 log lines flagged for personal data?", "logs"],
     ],
     Fix: [

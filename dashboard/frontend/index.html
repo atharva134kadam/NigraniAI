@@ -14,7 +14,7 @@
   try { document.documentElement.dataset.theme = localStorage.getItem("theme") === "dark" ? "dark" : "light"; }
   catch { document.documentElement.dataset.theme = "light"; }
 </script>
-<link rel="stylesheet" href="style.css?v=79">
+<link rel="stylesheet" href="style.css?v=80">
 <script src="config.js?v=17"></script>
 </head>
 <body>
@@ -104,6 +104,7 @@
       <button data-view="breach" aria-label="Breach Response"><svg><use href="#i-breach"/></svg><span>Breach Response</span></button>
       <button data-view="anomaly" aria-label="Anomaly detection"><svg><use href="#i-pulse"/></svg><span>Anomaly detection</span></button>
       <button data-view="ai" aria-label="AI Assistant" class="nav-ai"><svg><use href="#i-ai"/></svg><span>AI Assistant</span></button>
+      <button data-view="setup" aria-label="Setup" hidden><svg><use href="#i-gear"/></svg><span>Setup</span></button>
       <button data-view="iam" aria-label="Access management" hidden><svg><use href="#i-key"/></svg><span>Access (IAM)</span></button>
       <button data-view="readiness" aria-label="DPDP readiness" hidden><svg><use href="#i-gauge"/></svg><span>Readiness score</span></button>
       <button data-view="evidence" aria-label="Evidence &amp; audit" hidden><svg><use href="#i-ledger"/></svg><span>Evidence &amp; audit</span></button>
@@ -447,23 +448,29 @@
       </div>
       <div id="acToast" class="ttoast" role="status" hidden></div>
     </section>
+
+    <!-- SETUP -->
+    <section id="view-setup" class="view" hidden>
+      <div id="setupBody"></div>
+    </section>
   </main>
 </div>
 
 <script src="telemetry.js?v=16"></script>
-<script src="consent.js?v=40"></script>
-<script src="retention.js?v=10"></script>
-<script src="breach.js?v=15"></script>
-<script src="dashboard.js?v=11"></script>
-<script src="ai.js?v=12"></script>
-<script src="account.js?v=9"></script>
+<script src="consent.js?v=44"></script>
+<script src="retention.js?v=13"></script>
+<script src="breach.js?v=16"></script>
+<script src="dashboard.js?v=13"></script>
+<script src="ai.js?v=13"></script>
+<script src="account.js?v=12"></script>
 <script src="iam.js?v=5"></script>
-<script src="usage.js?v=6"></script>
-<script src="readiness.js?v=10"></script>
+<script src="usage.js?v=8"></script>
+<script src="readiness.js?v=12"></script>
 <script src="evidence.js?v=3"></script>
 <script src="anomaly.js?v=3"></script>
-<script src="datamap.js?v=13"></script>
+<script src="datamap.js?v=14"></script>
 <script src="billing.js?v=4"></script>
-<script src="app.js?v=64"></script>
+<script src="setup.js?v=2"></script>
+<script src="app.js?v=67"></script>
 </body>
 </html>

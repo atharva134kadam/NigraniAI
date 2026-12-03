@@ -1,0 +1,25 @@
+{
+  "step": 0,
+  "client": {
+    "name": "CityClinic",
+    "template": "healthcare",
+    "principal_label": { "singular": "Patient", "plural": "Patients" }
+  },
+  "entity_map": {
+    "principal": { "table": "patients", "id": "id", "name": "full_name", "email": "email", "phone": "mobile", "created_at": "created_at", "auth_link": { "table": "patient_logins", "id": "id", "column": "patient_id", "created_at": "created_at" } },
+    "linked": [
+      { "table": "appointments", "via": "patient_id", "label": "Appointments", "on_erasure": "keep", "hold": "L1" },
+      { "table": "prescriptions", "via": "appointment_id", "label": "Prescriptions", "on_erasure": "keep", "hold": "L1" },
+      { "table": "lab_results", "via": "patient_id", "label": "Lab Results", "on_erasure": "keep", "hold": "L1" },
+      { "table": "invoices", "via": "patient_id", "label": "Invoices", "on_erasure": "keep", "hold": "L2" }
+    ],
+    "erasure": { "notice_version": "privacy_notice_version", "consented_at": "consented_at", "marketing_opt_in": "sms_reminders_opt_in", "deletion_requested_at": "deletion_requested_at", "erased_at": "erased_at", "anonymised_name": "Erased patient" },
+    "activity_signals": [
+      { "table": "patient_logins", "via_auth": "patient_id", "time": "created_at", "label": "Sign-in" },
+      { "table": "appointments", "via": "patient_id", "time": "created_at", "label": "Appointment" }
+    ]
+  },
+  "policy": { "purposes": [] },
+  "retention": { "rules": [] },
+  "log_mapping": { "source": "log_service", "fields": {} }
+}

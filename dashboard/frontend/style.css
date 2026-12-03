@@ -2138,3 +2138,86 @@ td .an-gauge{display:inline-block;width:70px;vertical-align:middle;margin-right:
 .an-dist{height:80px}.an-dcut small{top:36px;left:-2px}
 .bl-tag{display:block;margin:4px 0 6px;font-size:12px;color:var(--text-2);line-height:1.4}
 .bl-pts{margin:0 0 10px;padding-left:16px;font-size:12px;color:var(--muted);line-height:1.6}
+
+/* ================= Setup Wizard ================= */
+.setup-shell{display:flex;flex-direction:column;height:100%;min-height:calc(100vh - 120px)}
+.setup-head{display:flex;flex-direction:column;gap:16px;padding:24px 0 16px;border-bottom:1px solid var(--border)}
+.setup-progress{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+.setup-step{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:80px;flex:0 0 auto;opacity:.5;transition:opacity .2s,transform .2s}
+.setup-step.active{opacity:1;transform:translateY(-2px)}
+.setup-step.done{opacity:.7}
+.setup-step-num{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--surface-3);border:2px solid var(--border);font-weight:600;font-size:12px;color:var(--muted);transition:all .2s}
+.setup-step.done .setup-step-num{background:var(--ok);border-color:var(--ok);color:#fff}
+.setup-step.active .setup-step-num{border-color:var(--primary);color:var(--primary)}
+.setup-step-title{font-size:11px;font-weight:500;color:var(--text-2);text-align:center;white-space:nowrap}
+.setup-step-icon{width:16px;height:16px;color:var(--muted)}
+.setup-step.active .setup-step-icon{color:var(--primary)}
+.setup-head h2{margin:0;font-size:20px;font-weight:600}
+.setup-content{flex:1;padding:16px 0}
+.setup-body{min-height:360px}
+.setup-foot{display:flex;flex-direction:column;gap:12px;padding:16px 0;border-top:1px solid var(--border)}
+.setup-error{padding:10px 12px;border:1px solid var(--err-border);border-radius:8px;background:var(--err-bg);color:var(--err);font-size:13px}
+.setup-actions{display:flex;justify-content:flex-end;gap:10px}
+
+.setup-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:300px;gap:12px;color:var(--muted)}
+.setup-loading .spin{width:32px;height:32px;animation:spin 1s linear infinite;color:var(--primary)}
+.setup-fields{display:flex;flex-direction:column;gap:12px}
+.setup-fields .field{display:flex;flex-direction:column;gap:6px}
+.setup-fields label span{font-size:13px;font-weight:500;color:var(--text-2)}
+.setup-fields .radio{display:flex;align-items:center;gap:8px;cursor:pointer}
+.setup-fields .radio input{accent-color:var(--primary)}
+.setup-fields .two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.setup-fields .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.setup-fields .grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+@media(max-width:900px){.setup-fields .grid-4{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.setup-fields .grid-2,.setup-fields .two-col{grid-template-columns:1fr}}
+
+.discover-results{display:flex;flex-direction:column;gap:16px}
+.discover-results details{padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)}
+.discover-results summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.disc-list{margin:0;padding-left:20px;font-size:13px;line-height:1.8}
+.disc-list li{display:flex;align-items:center;gap:8px}
+.cp-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;font-size:11px;font-weight:600;border-radius:99px;background:var(--surface-3);color:var(--text-2)}
+.cp-tag.warn{background:var(--warn-bg);color:var(--warn)}
+
+.linked-list{display:flex;flex-direction:column;gap:12px}
+.linked-item{padding:16px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.linked-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.linked-head .muted{font-size:12px}
+
+.retention-setup{display:flex;flex-direction:column;gap:16px}
+
+.purpose-row,.retention-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,1fr) 100px 80px 80px 80px 40px;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.purpose-row input,.retention-row input,.purpose-row select,.retention-row select{height:32px;padding:0 8px;font-size:12px}
+.purpose-row .btn,.retention-row .btn{height:28px;padding:0 8px;font-size:11px}
+.dpdp-lock{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;font-size:11px;font-weight:600;border-radius:99px;background:var(--warn-bg);color:var(--warn)}
+.dpdp-lock svg{width:12px;height:12px}
+
+.review-summary{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.review-summary .panel{padding:16px}
+.review-summary .panel h3{margin:0 0 8px;font-size:13px;font-weight:600}
+.review-summary .panel p{margin:0;font-size:13px;color:var(--text-2)}
+.review-summary .panel.ok{border-color:var(--ok);background:var(--ok-bg)}
+.review-summary .panel.warn{border-color:var(--warn);background:var(--warn-bg)}
+
+.test-result{display:inline-flex;align-items:center;gap:8px;margin-left:10px;font-size:13px;font-weight:500}
+.test-result.ok{color:var(--ok-text)}
+.test-result.bad{color:var(--err)}
+
+.readonly-help{margin-top:16px;padding:16px;border:1px solid var(--err-border);border-radius:10px;background:var(--err-bg)}
+.readonly-help h4{margin:0 0 8px;color:var(--err)}
+.readonly-help pre{margin:12px 0;padding:12px;border-radius:8px;background:var(--surface);overflow:auto;font-size:12px;max-height:200px}
+.readonly-help .btn{margin-top:8px}
+
+.setup-fields textarea{height:80px;padding:8px 12px;font-family:var(--mono);font-size:12px;line-height:1.5;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);resize:vertical}
+
+.setup-step[hidden]{display:none}
+
+@media(max-width:600px){
+  .setup-progress{flex-wrap:nowrap}
+  .setup-step-title{display:none}
+  .setup-step{min-width:56px}
+  .purpose-row,.retention-row{grid-template-columns:1fr;gap:6px}
+  .purpose-row > *,.retention-row > *{width:100%}
+  .review-summary{grid-template-columns:1fr}
+}

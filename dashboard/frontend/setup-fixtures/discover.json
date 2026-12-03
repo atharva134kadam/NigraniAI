@@ -1,0 +1,39 @@
+{
+  "tables": [
+    { "name": "patients", "columns": [ { "name": "id", "type": "integer" }, { "name": "full_name", "type": "text" }, { "name": "email", "type": "text" }, { "name": "mobile", "type": "text" }, { "name": "date_of_birth", "type": "date" }, { "name": "gender", "type": "text" }, { "name": "address_line", "type": "text" }, { "name": "city", "type": "text" }, { "name": "pincode", "type": "text" }, { "name": "aadhaar_number", "type": "text" }, { "name": "privacy_notice_version", "type": "text" }, { "name": "consented_at", "type": "timestamptz" }, { "name": "sms_reminders_opt_in", "type": "boolean" }, { "name": "deletion_requested_at", "type": "timestamptz" }, { "name": "erased_at", "type": "timestamptz" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
+    { "name": "patient_logins", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "created_at", "type": "timestamptz" }, { "name": "expires_at", "type": "timestamptz" }, { "name": "revoked", "type": "boolean" } ], "personal": true },
+    { "name": "appointments", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "doctor_id", "type": "integer" }, { "name": "slot_at", "type": "timestamptz" }, { "name": "reason", "type": "text" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
+    { "name": "prescriptions", "columns": [ { "name": "id", "type": "integer" }, { "name": "appointment_id", "type": "integer" }, { "name": "medicine", "type": "text" }, { "name": "dosage", "type": "text" }, { "name": "notes", "type": "text" } ], "personal": true },
+    { "name": "lab_results", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "test_name", "type": "text" }, { "name": "result_text", "type": "text" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
+    { "name": "invoices", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "amount_inr", "type": "numeric" }, { "name": "gstin", "type": "text" }, { "name": "paid_at", "type": "timestamptz" } ], "personal": true },
+    { "name": "doctors", "columns": [ { "name": "id", "type": "integer" }, { "name": "name", "type": "text" }, { "name": "speciality", "type": "text" } ], "personal": false },
+    { "name": "clinic_staff", "columns": [ { "name": "id", "type": "integer" }, { "name": "name", "type": "text" }, { "name": "role", "type": "text" } ], "personal": false }
+  ],
+  "personal_columns": [
+    { "table": "patients", "column": "full_name", "kind": "name", "confidence": 95 },
+    { "table": "patients", "column": "email", "kind": "email", "confidence": 100 },
+    { "table": "patients", "column": "mobile", "kind": "phone", "confidence": 100 },
+    { "table": "patients", "column": "date_of_birth", "kind": "birth_date", "confidence": 100 },
+    { "table": "patients", "column": "address_line", "kind": "address", "confidence": 90 },
+    { "table": "patients", "column": "city", "kind": "address", "confidence": 90 },
+    { "table": "patients", "column": "pincode", "kind": "pincode", "confidence": 100 },
+    { "table": "patients", "column": "aadhaar_number", "kind": "government_id", "confidence": 100 },
+    { "table": "patients", "column": "privacy_notice_version", "kind": "consent", "confidence": 80 },
+    { "table": "patients", "column": "consented_at", "kind": "consent", "confidence": 95 },
+    { "table": "patients", "column": "sms_reminders_opt_in", "kind": "consent", "confidence": 90 },
+    { "table": "patients", "column": "deletion_requested_at", "kind": "erasure", "confidence": 95 },
+    { "table": "patients", "column": "erased_at", "kind": "erasure", "confidence": 95 }
+  ],
+  "foreign_keys": [
+    { "table": "patient_logins", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
+    { "table": "appointments", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
+    { "table": "appointments", "column": "doctor_id", "ref_table": "doctors", "ref_column": "id" },
+    { "table": "prescriptions", "column": "appointment_id", "ref_table": "appointments", "ref_column": "id" },
+    { "table": "lab_results", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
+    { "table": "invoices", "column": "patient_id", "ref_table": "patients", "ref_column": "id" }
+  ],
+  "principal_candidates": [
+    { "table": "patients", "reason": "Has personal columns (name, email, phone, DOB, Aadhaar) and is referenced by 5 other tables" },
+    { "table": "patient_logins", "reason": "Has auth link columns but fewer personal columns" }
+  ]
+}

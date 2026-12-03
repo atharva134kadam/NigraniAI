@@ -167,7 +167,7 @@ const Account = (() => {
   function activityHtml() {
     if (!S.audit) { loadAudit(); return section("Activity", "", `<p class="muted">Loading activity…</p>`); }
     if (S.audit.error) return section("Activity", "", `<p class="cp-red">${esc(S.audit.error)}</p>`);
-    const groups = { "": "All", policy: "Policies", incident: "Breach", signal: "Signals", ai: "AI", customer: "Lookups", iam: "Access", access: "Denied" };
+    const groups = { "": "All", policy: "Policies", incident: "Breach", signal: "Signals", ai: "AI", customer: `${term("plural")} Lookups`, iam: "Access", access: "Denied" };
     const list = S.audit.events.filter((e) => !S.auditFilter || e.action.split(".")[0] === S.auditFilter || (S.auditFilter === "policy" && /^(policy|retention|breach)\./.test(e.action)));
     let day = "";
     const rows = list.map((e) => {
@@ -176,7 +176,7 @@ const Account = (() => {
       const [label, icon] = ACTION[e.action] || [e.action, "•"];
       return `${head}<li class="ac-ev"><span class="ac-evi">${esc(icon)}</span><div><b>${esc(label)}</b>${e.detail ? `<span>${esc(e.detail)}</span>` : ""}</div><small>${S.audit.scope === "all" ? `${esc(e.user)} · ` : ""}${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(e.at)).toUpperCase())}</small></li>`;
     }).join("");
-    return section("Activity", "Saved policies, breach actions, signal decisions, customer lookups, AI questions and user changes. Lookups record how many matched, never what was searched.", `
+    return section("Activity", `Saved policies, breach actions, signal decisions, ${term("plural", {lower: true})} lookups, AI questions and user changes. Lookups record how many matched, never what was searched.`, `
       <div class="ac-tools">${canDo("iam:ReadAllActivity") ? `<div class="seg"><button class="${S.auditScope === "me" ? "on" : ""}" data-scope="me">Mine</button><button class="${S.auditScope === "all" ? "on" : ""}" data-scope="all">Everyone</button></div>` : ""}
         <div class="cp-chips">${Object.entries(groups).map(([k, l]) => `<button class="cp-chip${S.auditFilter === k ? " on" : ""}" data-afilter="${k}">${l}</button>`).join("")}</div></div>
       ${list.length ? `<ol class="ac-feed">${rows}</ol>` : `<p class="muted ac-empty">No activity recorded yet. Actions you take from now on appear here.</p>`}`,
@@ -193,7 +193,7 @@ const Account = (() => {
       <div class="ac-cards">
         ${card("Consent service", ok(true, "Running"), [["Up for", esc(up(y.service.uptime_s))], ["Port", esc(y.service.port)], ["Allowed origins", esc(y.service.allowed_origins.join(", "))]])}
         ${card("NigraniAI (logs + sign-in)", ok(true), [["Project", `<code>${esc(y.guardrail.url.replace(/^https:\/\//, ""))}</code>`], ["Schema", esc(y.guardrail.schema)], ["User management", y.guardrail.user_admin ? "Enabled" : "Service key missing"]])}
-        ${card("ShopSmart shop database", ok(y.shop.configured, "Connected (read-only)"), [["Project", `<code>${esc((y.shop.url || "").replace(/^https:\/\//, ""))}</code>`], ["Tables seen", esc(y.shop.tables ?? "–")], ["Access", "GET only, personal columns stripped"]])}
+        ${card(`${CLIENT?.name || "ShopSmart"} database`, ok(y.shop.configured, "Connected (read-only)"), [["Project", `<code>${esc((y.shop.url || "").replace(/^https:\/\//, ""))}</code>`], ["Tables seen", esc(y.shop.tables ?? "–")], ["Access", "GET only, personal columns stripped"]])}
         ${card("AI assistant", ok(y.ai.configured), [["Provider", esc(y.ai.provider)], ["Model", esc(y.ai.model || "–")], ["Context budget", `${esc(y.ai.context_chars.toLocaleString("en-IN"))} chars`]])}
       </div>
       <div class="ac-matrixwrap"><table class="ac-matrix left"><thead><tr><th>Versioned store</th><th>Version</th><th>Last saved</th><th>By</th></tr></thead>

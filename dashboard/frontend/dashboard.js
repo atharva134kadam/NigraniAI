@@ -280,7 +280,7 @@ const Dashboard = (() => {
     } else if (B) $("dbBreachSub").textContent = offOf(B);
     if (C && !C.error) {
       big("dbConsentBig", `${fmtN(C.valid)}<small> / ${fmtN(C.customers)}</small>`, C.issues ? "warn" : "ok");
-      $("dbConsentSub").textContent = `customers accepted${C.legacy ? ` · ${fmtN(C.legacy)} existing to re-accept` : ""} · ${nOf(C.issues, "open issue")}`;
+      $("dbConsentSub").textContent = `${term("plural", {lower: true})} accepted${C.legacy ? ` · ${fmtN(C.legacy)} existing to re-accept` : ""} · ${nOf(C.issues, "open issue")}`;
     } else if (C) $("dbConsentSub").textContent = offOf(C);
     if (R && !R.error) {
       big("dbRetBig", fmtN(R.past), R.past ? "bad" : "ok");
@@ -288,7 +288,7 @@ const Dashboard = (() => {
     } else if (R) $("dbRetSub").textContent = offOf(R);
 
     // Module charts
-    if (C && !C.error) donut($("dbConsent"), [{ label: "Accepted", value: C.valid, cls: "c1" }, ...(C.legacy != null ? [{ label: "Existing · to re-accept", value: C.legacy, cls: "c10" }] : []), { label: "Needs action", value: C.partial, cls: "warn" }, { label: C.gate ? "Signed up without accepting" : "Never accepted", value: C.none, cls: "err" }], pct(C.valid, C.customers), "accepted");
+    if (C && !C.error) donut($("dbConsent"), [{ label: "Accepted", value: C.valid, cls: "c1" }, ...(C.legacy != null ? [{ label: "Existing · to re-accept", value: C.legacy, cls: "c10" }] : []), { label: "Needs action", value: C.partial, cls: "warn" }, { label: C.gate ? "Signed up without accepting" : "Never accepted", value: C.none, cls: "err" }], pct(C.valid, C.customers), `${term("plural", {lower: true})} accepted`);
     else $("dbConsent").innerHTML = `<p class="ch-empty">${C ? offOf(C) : "Checking…"}</p>`;
     if (B && !B.error) hbars($("dbSignals"), B.byDetector.filter((d) => d.signals).map((d) => ({ label: d.name, parts: [{ value: d.fresh, cls: `cat-${d.category}`, title: "To review" }, { value: d.signals - d.fresh, cls: `cat-${d.category} dim`, title: "Reviewed" }], note: d.fresh ? `${d.fresh} new` : `${d.signals}` })), "No detector has fired in the look-back window.");
     else $("dbSignals").innerHTML = `<p class="ch-empty">${B ? offOf(B) : "Checking…"}</p>`;
@@ -299,11 +299,11 @@ const Dashboard = (() => {
     const items = [];
     const add = (lvl, text, sub, view) => items.push({ lvl, text, sub, view });
     if (B && !B.error) {
-      if (B.overdue) add(0, `${nOf(B.overdue, "breach obligation")} overdue`, "Notices to the Board, customers or CERT-In are past their deadline", "breach");
+      if (B.overdue) add(0, `${nOf(B.overdue, "breach obligation")} overdue`, `Notices to the Board, ${term("plural", {lower: true})} or CERT-In are past their deadline`, "breach");
       if (B.next && !B.overdue) add(1, `${B.next.id}: ${B.next.label}`, `${B.next.text} · Rule 7 response clock`, "breach");
       if (B.suspected) add(1, `${nOf(B.suspected, "suspected breach", "suspected breaches")} to assess`, "Confirm or rule out each one so the right clocks apply", "breach");
       if (B.signalsNew) add(2, `${nOf(B.signalsNew, "breach signal")} to review`, "Log activity that crossed a detector threshold", "breach");
-      if (B.contactMissing) add(3, "Add the contact person for breach notices", "Rule 7(1)(e): every customer notice must name one", "breach");
+      if (B.contactMissing) add(3, "Add the contact person for breach notices", `Rule 7(1)(e): every ${term("singular", {lower: true})} notice must name one`, "breach");
     }
     if (C && !C.error) {
       for (const x of C.top) add(x.severity === "critical" || x.severity === "high" ? 0 : 1, x.title, `Consent & purpose · ${x.impact}`, "consent");
@@ -314,7 +314,7 @@ const Dashboard = (() => {
       if (R.erasureOverdue) add(0, `${nOf(R.erasureOverdue, "erasure request")} overdue`, "DPDP Act s.12(3)", "retention");
       if (R.past) add(1, `${nOf(R.past, "record")} past their retention deadline`, "Delete, anonymise or review them", "retention");
       if (R.soon) add(2, `${nOf(R.soon, "record")} reach their deadline within ${R.soonDays} days`, "Retention schedule", "retention");
-      if (R.notify) add(1, `${nOf(R.notify, "inactive customer")} to notify before erasure`, "DPDP Rules 2025, Rule 8(2)", "retention");
+      if (R.notify) add(1, `${nOf(R.notify, `inactive ${term("singular", {lower: true})}`)} to notify before erasure`, "DPDP Rules 2025, Rule 8(2)", "retention");
     }
     if (L && !L.error && L.pii) add(2, `${nOf(L.pii, "log line")} contained personal data patterns`, "Masked in Log Telemetry; check the source code that logged them", "telemetry");
     items.sort((a, b) => a.lvl - b.lvl);
@@ -337,7 +337,7 @@ const Dashboard = (() => {
       card("breach", "Breach response", "DPDP Act s.8(6) · Rules 2025 Rule 7", b, b ? st(b.overdue, b.open || b.signalsNew) : "",
         b && stat("Open incidents", fmtN(b.open), b.open ? "cp-red" : "") + stat("Signals to review", fmtN(b.signalsNew)) + stat("Detectors on", `${fmtN(b.detectorsOn)} / ${fmtN(b.detectors)}`), B),
       card("consent", "Consent & purpose", "DPDP Act s.4–s.6 · Rules 2025 Rule 3", c, c ? st(c.high, c.issues) : "",
-        c && stat("Valid consent", `${fmtN(c.valid)} / ${fmtN(c.customers)}`) + stat("Open issues", fmtN(c.issues), c.issues ? "cp-red" : "") + stat("Findings", fmtN(c.findings)), C),
+        c && stat("Valid consent", `${fmtN(c.valid)} / ${fmtN(c.customers)} ${term("plural", {lower: true})}`) + stat("Open issues", fmtN(c.issues), c.issues ? "cp-red" : "") + stat("Findings", fmtN(c.findings)), C),
       card("retention", "Retention & erasure", "DPDP Act s.8(7), s.12(3) · Rule 8", r, r ? st(r.past || r.conflicts || r.erasureOverdue, r.soon || r.notify) : "",
         r && stat("Past deadline", fmtN(r.past), r.past ? "cp-red" : "") + stat("Due soon", fmtN(r.soon)) + stat("Legal hold", fmtN(r.held)), R),
       card("telemetry", "Logs & personal data", "DPDP Act s.8(5) · Rule 6 · Rule 8(3)", l, l ? st(false, l.pii) : "",

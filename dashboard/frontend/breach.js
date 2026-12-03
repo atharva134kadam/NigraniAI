@@ -221,7 +221,7 @@ const Breach = (() => {
     const kpi = (cls, label, value, sub, go) => `<button class="panel rt-kpi br-kpi ${cls}" ${go}><span>${esc(label)}</span><b>${value}</b><small>${sub}</small></button>`;
     const next = open.map((i) => ({ i, n: nextDeadline(i) })).filter((x) => x.n)[0];
     return `
-      ${!P().contact?.email && !P().contact?.phone ? `<div class="cp-warn" role="alert"><b>Add a contact person before you need one.</b><span>Rule 7(1)(e) requires every customer notice to name someone who can answer questions. <button class="link" data-goto="detectors">Add contact in Detectors &amp; settings</button></span></div>` : ""}
+      ${!P().contact?.email && !P().contact?.phone ? `<div class="cp-warn" role="alert"><b>Add a contact person before you need one.</b><span>Rule 7(1)(e) requires every ${term("singular", {lower: true})} notice to name someone who can answer questions. <button class="link" data-goto="detectors">Add contact in Detectors &amp; settings</button></span></div>` : ""}
       <div class="rt-kpis">
         ${kpi(open.length ? "bad" : "ok", "Open incidents", num(open.length), open.length ? `${num(open.filter((i) => i.status === "suspected").length)} suspected · ${num(open.filter((i) => i.status !== "suspected").length)} confirmed or contained` : "no breach being handled", `data-goto="incidents"`)}
         ${kpi(overdue ? "bad" : next ? "warn" : "", "Next deadline", next ? esc(next.n.state === "overdue" ? "Overdue" : span(next.n.left)) : "–", next ? `${esc(next.n.label)} · ${esc(next.i.id)}` : "no clock running", next ? `data-inc="${esc(next.i.id)}"` : "")}
@@ -234,7 +234,7 @@ const Breach = (() => {
           <div class="br-clockhead"><button class="link strong" data-inc="${esc(i.id)}">${esc(i.id)} · ${esc(i.title)}</button><span>${statusPill(i.status)} ${sev(i.severity)}</span></div>
           <div class="br-clocks">${clocks(i).map(clockCard).join("")}</div>
         </article>`).join("")}
-      </section>` : `<section class="panel br-calm"><div><b>No breach is being handled right now.</b><p>Detectors watch the logs continuously. You can also <button class="link" data-act="report">report a breach by hand</button>, for example a lost laptop or an email sent to the wrong customer.</p></div></section>`}
+      </section>` : `<section class="panel br-calm"><div><b>No breach is being handled right now.</b><p>Detectors watch the logs continuously. You can also <button class="link" data-act="report">report a breach by hand</button>, for example a lost laptop or an email sent to the wrong ${term("singular", {lower: true})}.</p></div></section>`}
       <div class="br-two">
         <section class="panel cp-list" aria-labelledby="brNew">
           <div class="cp-list-head"><h3 id="brNew">Signals to review</h3><button class="link" data-goto="signals">All signals</button></div>
@@ -471,7 +471,7 @@ const Breach = (() => {
         ${editing ? `<form class="br-oblform" data-obl-form="${x.key}">
             <label class="field"><span>Sent at (IST)</span><input type="datetime-local" name="done_at" value="${esc(toLocalInput(d.done_at || new Date().toISOString()))}" required></label>
             <label class="field"><span>Reference / acknowledgement no.</span><input type="text" name="ref" value="${esc(d.ref || "")}" maxlength="120"></label>
-            ${x.key === "principals" ? `<label class="field"><span>Customers notified</span><input type="number" min="0" name="count" value="${esc(d.count ?? i.principals_affected ?? "")}"></label>` : ""}
+            ${x.key === "principals" ? `<label class="field"><span>${term("plural")} notified</span><input type="number" min="0" name="count" value="${esc(d.count ?? i.principals_affected ?? "")}"></label>` : ""}
             <label class="field"><span>Note</span><input type="text" name="note" value="${esc(d.note || "")}" maxlength="1000"></label>
             <div class="cp-rbtns"><button type="button" class="btn ghost sm" data-act="obl-cancel">Cancel</button><button class="btn primary sm">Save</button></div></form>`
           : `<div class="cp-rbtns">${x.doneAt ? `<button class="btn ghost sm" data-obl-edit="${x.key}">Edit</button><button class="btn ghost sm" data-obl-undo="${x.key}">Mark not done</button>` : `<button class="btn ghost sm" data-notice-go="${x.key}">Draft notice</button><button class="btn primary sm" data-obl-edit="${x.key}">Mark as sent</button>`}</div>`}`}
@@ -486,7 +486,7 @@ const Breach = (() => {
     const data = i.data_categories.map((k) => DATA_CATS[k]).join(", ");
     const when = `${i.occurred_from ? ist(i.occurred_from) : need("", "when it started")} to ${i.occurred_to ? ist(i.occurred_to) : "ongoing / not yet known"} (IST)`;
     const contact = [c.name && `${c.name}${c.role ? `, ${c.role}` : ""}`, c.email, c.phone].filter(Boolean).join(" · ") || need("", "contact person (Detectors & settings)");
-    const affected = i.principals_affected == null ? need("", "number of customers affected") : `${num(i.principals_affected)} (best estimate)`;
+    const affected = i.principals_affected == null ? need("", `number of ${term("plural", {lower: true})} affected`) : `${num(i.principals_affected)} (best estimate)`;
     const today = ist(new Date());
     let text = "";
     if (kind === "board_initial") text =
@@ -535,7 +535,7 @@ Under Rule 7(2)(b) of the Digital Personal Data Protection Rules, 2025.${i.oblig
    ${need(i.remedial, "remedial measures")}
 
 (vi) Intimations given to affected Data Principals
-   ${pn?.done_at ? `Sent ${ist(pn.done_at)}${pn.count != null ? ` to ${num(pn.count)} Data Principals` : ""}${i.principal_note ? ` via ${i.principal_note}` : ""}.` : need("", "customer notices (mark them as sent)")}
+   ${pn?.done_at ? `Sent ${ist(pn.done_at)}${pn.count != null ? ` to ${num(pn.count)} Data Principals` : ""}${i.principal_note ? ` via ${i.principal_note}` : ""}.` : need("", `${term("plural")} notices (mark them as sent)`)}
 ${i.signals.length ? `\nEvidence: ${i.signals.map((s) => `${s.detector_name || s.detector} (${s.group || "all"}, ${s.events} log events, ${ist(s.start)} to ${ist(s.end)})`).join("; ")}.\n` : ""}
 Contact: ${contact}
 Date: ${today} (IST)`;
@@ -543,7 +543,7 @@ Date: ${today} (IST)`;
     else if (kind === "principals") text =
 `Subject: Important: a security incident involving your ${org} account
 
-Dear customer,
+Dear ${term("singular")},
 
 We are writing to tell you about an incident that affected some of your personal data.
 
@@ -557,7 +557,7 @@ What we are doing
 ${need(i.mitigation, "mitigation")}
 
 What you can do
-${need(i.safety_advice, "advice to customers")}
+${need(i.safety_advice, `advice to ${term("plural", {lower: true})}`)}
 
 If you have questions, contact ${contact}.
 

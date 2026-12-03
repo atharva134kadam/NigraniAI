@@ -51,7 +51,7 @@ const Readiness = (() => {
     const s = await Breach.summary(), ctx = await Breach.context();
     if (!s || !ctx) return { score: null, why: "Breach Response didn't answer." };
     const c = ctx.clocks_hours || {}, out = [];
-    out.push(!s.contactMissing ? f("ok", "A contact person is set for customer notices.", "Rule 7(1)(e)") : f("bad", "No contact person is set for breach notices.", "Rule 7(1)(e)", "Add one in Breach Response → Detectors & settings, or in Workspace settings → Company profile."));
+    out.push(!s.contactMissing ? f("ok", `A contact person is set for ${term("plural", {lower: true})} notices.`, "Rule 7(1)(e)") : f("bad", "No contact person is set for breach notices.", "Rule 7(1)(e)", "Add one in Breach Response → Detectors & settings, or in Workspace settings → Company profile."));
     out.push(!s.overdue ? f("ok", "No breach notification is overdue.", "Rule 7(1)–(2)") : f("bad", `${s.overdue} breach notification deadline(s) are overdue.`, "Rule 7(2)(b) · 72 hours", "Open the incident and send the notice, or record that it was sent."));
     out.push((c.board_report_hours || 99) <= 72 ? f("ok", `The Board's detailed report is due within ${c.board_report_hours} h.`, "Rule 7(2)(b)") : f("bad", `The Board report clock is ${c.board_report_hours} h, longer than the 72 h the Rules allow.`, "Rule 7(2)(b)", "Set it to 72 hours or less."));
     out.push((c.cert_in_hours || 99) <= 6 ? f("ok", "CERT-In reporting is set to 6 hours.", "CERT-In Directions 2022") : f("warn", `CERT-In reporting is set to ${c.cert_in_hours} h; the Directions require 6 h.`, "CERT-In Directions 2022", "Set the CERT-In clock to 6 hours."));
@@ -59,22 +59,22 @@ const Readiness = (() => {
     return { score, findings: out };
   }
   async function consent(w) {
-    if (!w.shop) return { score: null, why: "Connect your customer database to assess consent." };
+    if (!w.shop) return { score: null, why: `Connect your ${term("plural", {lower: true})} database to assess consent.` };
     if (!can("consent:ReadFindings")) return { score: null, why: "Needs permission to read Consent & Purpose." };
     const s = await Consent.summary().catch(() => null);
-    if (!s || !s.customers) return { score: null, why: "No customers found yet. Map your tables in Consent & Purpose → Data inventory." };
+    if (!s || !s.customers) return { score: null, why: `No ${term("plural", {lower: true})} found yet. Map your tables in Consent & Purpose → Data inventory.` };
     const out = [], g = s.gate;
     // With mandatory acceptance at sign-up, existing accounts waiting to re-accept count half: they're on track, not in breach.
     const ratio = (s.valid + 0.5 * (s.legacy || 0)) / s.customers;
     if (g) out.push(!g.failures ? f("ok", `The sign-up gate works: ${g.accepted} of ${g.after} accounts created since acceptance became mandatory accepted at sign-up.`, "s.5, s.6")
       : f("bad", `${g.failures} account(s) created since acceptance became mandatory have no acceptance recorded.`, "s.5, s.6", "Check the website's sign-up flow: the acceptance must be saved before the account is created."));
-    out.push(s.attention === 0 ? f("ok", `${s.valid} of ${num(s.customers)} customers accepted${s.legacy ? `; ${s.legacy} existing account(s) will be asked at their next sign-in` : ""}.`, "s.6")
-      : f(s.attention <= 2 ? "warn" : "bad", `${s.attention} customer(s) need action (not saved, old version, or active without re-accepting); ${s.valid} accepted${s.legacy ? `, ${s.legacy} existing account(s) to re-accept` : ""}.`, "s.6 · consent must be free, specific, informed", "Open Consent & Purpose → Customers → Needs action."));
+    out.push(s.attention === 0 ? f("ok", `${s.valid} of ${num(s.customers)} ${term("plural", {lower: true})} accepted${s.legacy ? `; ${s.legacy} existing account(s) will be asked at their next sign-in` : ""}.`, "s.6")
+      : f(s.attention <= 2 ? "warn" : "bad", `${s.attention} ${term("singular", {lower: true})}(s) need action (not saved, old version, or active without re-accepting); ${s.valid} accepted${s.legacy ? `, ${s.legacy} existing account(s) to re-accept` : ""}.`, "s.6 · consent must be free, specific, informed", "Open Consent & Purpose → Customers → Needs action."));
     out.push(!s.high ? f("ok", "No high-severity consent issues.", "ss.5–7") : f("bad", `${s.high} high-severity consent issue(s), ${s.issues} in all.`, "ss.5–7", "Open Consent & Purpose → Overview and work through the issues."));
     return { score: 60 * ratio + 40 * clamp(1 - s.high / 5) * (s.issues > 20 ? 0.7 : 1), findings: out };
   }
   async function retention(w) {
-    if (!w.shop) return { score: null, why: "Connect your customer database to assess retention." };
+    if (!w.shop) return { score: null, why: `Connect your ${term("plural", {lower: true})} database to assess retention.` };
     if (!can("retention:ReadSchedule")) return { score: null, why: "Needs permission to read Retention." };
     const s = await Retention.summary().catch(() => null);
     if (!s) return { score: null, why: "Retention didn't answer." };

@@ -45,14 +45,14 @@ const Retention = (() => {
 
   /* ---------- rule templates ---------- */
   const TYPES = {
-    erasure: { group: "On request", label: "Erasure request", desc: "Erase a customer's data within a set time of their request, and check every step was done." },
+    erasure: { group: "On request", label: "Erasure request", desc: `Erase a ${term("singular", {lower: true})}'s data within a set time of their request, and check every step was done.` },
     age: { group: "After a period", label: "Delete or review after a period", desc: "Delete, anonymise or review records a set time after a date column." },
     legal_minimum: { group: "Kept for legal reasons", label: "Legal minimum", desc: "Records that must be kept for at least a set time, e.g. tax records. Flags delete rules that would remove them too early." },
-    inactivity: { group: "Inactive accounts", label: "Inactive accounts", desc: "Erase customers after a period without activity, with advance notice." },
+    inactivity: { group: "Inactive accounts", label: "Inactive accounts", desc: `Erase ${term("plural", {lower: true})} after a period without activity, with advance notice.` },
   };
   const GROUP_ORDER = ["On request", "After a period", "Kept for legal reasons", "Inactive accounts"];
   const STEPS = {
-    anonymise_profile: { label: "Anonymise profile", check: "profile_anonymised", desc: "Name becomes “Erased customer”" },
+    anonymise_profile: { label: "Anonymise profile", check: "profile_anonymised", desc: `Name becomes “Erased ${term("singular")}”` },
     replace_email: { label: "Replace email", check: "email_replaced", desc: "Email replaced with a placeholder" },
     remove_phone: { label: "Remove phone", check: "phone_removed", desc: "Phone number removed" },
     marketing_off: { label: "Turn marketing off", check: "marketing_off", desc: "Marketing consent set to off" },
@@ -183,10 +183,10 @@ const Retention = (() => {
   const clockLabel = (r) => r.clock_label || { expires_at: "they expire", created_at: "they were created", logged_at: "they were logged", added_at: "they were added" }[r.clock_column] || r.clock_column;
   function sentence(r) {
     switch (r.type) {
-      case "erasure": return `Erase a customer's data within ${tok(periodText(r.keep))} of their erasure request: ${(r.steps || []).map((s) => tok(STEPS[s]?.label || s)).join(" ")}.`;
+      case "erasure": return `Erase a ${term("singular", {lower: true})}'s data within ${tok(periodText(r.keep))} of their erasure request: ${(r.steps || []).map((s) => tok(STEPS[s]?.label || s)).join(" ")}.`;
       case "age": return `${ACTIONS[r.action] || "Delete"} ${tok(r.name)} ${tok(periodText(r.keep))} after ${esc(clockLabel(r))}${r.filter_column ? ` (only where ${esc(r.filter_column)} is ${esc(r.filter_value)})` : ""}.`;
       case "legal_minimum": return `Keep ${tok(r.name)} for at least ${tok(periodText(r.keep))} after ${esc(clockLabel(r))}.`;
-      case "inactivity": return `Erase customers inactive for ${tok(periodText(r.keep))}, notifying them ${tok(plural(r.notice_hours || 0, "hour"))} before.`;
+      case "inactivity": return `Erase ${term("plural", {lower: true})} inactive for ${tok(periodText(r.keep))}, notifying them ${tok(plural(r.notice_hours || 0, "hour"))} before.`;
       default: return esc(r.name);
     }
   }
@@ -243,14 +243,14 @@ const Retention = (() => {
           const facts = m.error ? esc(m.error) : r.type === "legal_minimum"
             ? `${num((m.total || 0) - (m.past || 0))} held${m.nextDue ? ` · first release ${esc(day(m.nextDue))}` : ""}`
             : r.type === "erasure" ? `${plural(m.total || 0, "request")}${m.past ? ` · ${num(m.past)} overdue` : ""}`
-            : r.type === "inactivity" ? `${plural(m.total || 0, "customer")} tracked${m.nextDue ? ` · next ${esc(day(m.nextDue))}` : ""}`
+            : r.type === "inactivity" ? `${plural(m.total || 0, term("singular", {lower: true}), term("plural", {lower: true}))} tracked${m.nextDue ? ` · next ${esc(day(m.nextDue))}` : ""}`
             : `${num(m.past || 0)} past · ${num(m.soon || 0)} due soon${m.nextDue && !m.past ? ` · next ${esc(day(m.nextDue))}` : ""}`;
           const go = r.type === "erasure" || r.type === "inactivity" ? `data-goto="customers"` : `data-record="${esc(r.id)}"`;
           return `<article class="rt-row">
             ${pill(st)}
             <div class="rt-row-main"><h4>${esc(r.name)} <small>${esc(where(r))}</small></h4><p>${sentence(r)}</p></div>
             <div class="rt-row-facts">${facts}<span>${esc(r.ref || "")}</span></div>
-            <button class="btn ghost" ${go}>${r.type === "erasure" || r.type === "inactivity" ? "View customers" : "View records"}</button>
+            <button class="btn ghost" ${go}>${r.type === "erasure" || r.type === "inactivity" ? `View ${term("plural")}` : "View records"}</button>
           </article>`;
         }).join("")}
       </section>
@@ -343,7 +343,16 @@ const Retention = (() => {
     const counts = { all: reqs.length }; for (const k of Object.keys(ER_STATUS)) counts[k] = reqs.filter((x) => x.status === k).length;
     const shown = S.erFilter === "all" ? reqs : reqs.filter((x) => x.status === S.erFilter);
     const mark = (v) => (v === null || v === undefined ? `<span class="muted" title="Not checked">–</span>` : v ? `<span class="rt-yes" title="Done">✓</span>` : `<span class="rt-no" title="Not done">✗</span>`);
-    const remain = (x) => [x.remaining.addresses && plural(x.remaining.addresses, "address", "addresses"), x.remaining.wishlist && plural(x.remaining.wishlist, "wishlist item"), x.remaining.active_sessions && plural(x.remaining.active_sessions, "active session"), x.remaining.reviews && plural(x.remaining.reviews, "review") + " kept"].filter(Boolean).join(", ") || "Nothing";
+    // Use dynamic labels from server (S.erasure?.labels) or fall back to STEPS keys
+    const labels = S.erasure?.labels || {};
+    const remain = (x) => {
+      const r = x.remaining || {};
+      const parts = [];
+      for (const [key, val] of Object.entries(r)) {
+        if (val) parts.push(plural(val, labels[key]?.toLowerCase() || key.replace(/_/g, " "), labels[key] || key));
+      }
+      return parts.join(", ") || "Nothing";
+    };
     const iz = S.inactivity, att = iz?.attention || [];
     return `
       <section class="panel cp-cpanel" aria-labelledby="rtEr">
@@ -351,12 +360,12 @@ const Retention = (() => {
         ${reqs.length ? `
           <div class="cp-chips rt-pad">${[["all", "All"], ...Object.entries(ER_STATUS).map(([k, [, l]]) => [k, l])].filter(([k]) => k === "all" || counts[k]).map(([k, l]) => `<button class="cp-chip${S.erFilter === k ? " on" : ""}" data-er-filter="${k}">${esc(l)} · ${num(counts[k])}</button>`).join("")}</div>
           <div class="cp-tablewrap"><table class="cp-ctable">
-            <thead><tr><th>Customer</th><th>Requested (IST)</th><th>Due by</th><th>Status</th>${steps.map((s) => `<th class="center" title="${esc(STEPS[s]?.desc || "")}">${esc(STEPS[s]?.label || s)}</th>`).join("")}<th>Still held</th></tr></thead>
-            <tbody>${shown.map((x) => `<tr><td><b>Customer #${esc(x.id)}</b></td><td class="nowrap">${esc(ist(x.requested_at))}</td><td class="nowrap">${esc(ist(x.due_at))}</td><td>${pill(ER_STATUS[x.status] || ["", x.status])}</td>
+            <thead><tr><th>${term("singular")}</th><th>Requested (IST)</th><th>Due by</th><th>Status</th>${steps.map((s) => `<th class="center" title="${esc(STEPS[s]?.desc || "")}">${esc(STEPS[s]?.label || s)}</th>`).join("")}<th>Still held</th></tr></thead>
+            <tbody>${shown.map((x) => `<tr><td><b>${term("singular")} #${esc(x.id)}</b></td><td class="nowrap">${esc(ist(x.requested_at))}</td><td class="nowrap">${esc(ist(x.due_at))}</td><td>${pill(ER_STATUS[x.status] || ["", x.status])}</td>
               ${steps.map((s) => `<td class="center">${mark(x.checks[STEPS[s]?.check])}</td>`).join("")}<td>${esc(remain(x))}</td></tr>`).join("")}</tbody>
           </table></div>`
         : `<div class="rt-empty">
-            <div><b>No customer has asked for erasure yet.</b><p>When one does, this table tracks the request against its ${esc(periodText(er?.keep))} deadline and checks each step on the live data, without showing any personal data:</p></div>
+            <div><b>No ${term("singular", {lower: true})} has asked for erasure yet.</b><p>When one does, this table tracks the request against its ${esc(periodText(er?.keep))} deadline and checks each step on the live data, without showing any personal data:</p></div>
             <ol class="rt-steps">${steps.map((s) => `<li><b>${esc(STEPS[s]?.label || s)}</b><span>${esc(STEPS[s]?.desc || "")}</span></li>`).join("")}</ol>
             <p class="muted">Orders and payments are kept as tax records; reviews and notifications are kept (open items in the data inventory).</p>
           </div>`}
@@ -364,13 +373,13 @@ const Retention = (() => {
       <section class="panel cp-cpanel rt-gap" aria-labelledby="rtIn">
         <div class="cp-list-head"><div><h3 id="rtIn">Inactive accounts</h3><p class="rt-sub">${ina ? `Rule ${esc(ina.id)}: erase after ${esc(periodText(ina.keep))} without a sign-in or order, notifying ${esc(plural(ina.notice_hours || 0, "hour"))} before · ${esc(ina.ref || "")}` : "No inactivity rule is switched on."}</p></div></div>
         ${iz ? `<div class="rt-inactive">
-          <div class="cp-stat"><span>Customers tracked</span><b>${num(iz.customers)}</b></div>
+          <div class="cp-stat"><span>${term("plural")} tracked</span><b>${num(iz.customers)}</b></div>
           <div class="cp-stat"><span>Notify now</span><b class="${iz.counts.notify ? "cp-red" : ""}">${num(iz.counts.notify)}</b></div>
           <div class="cp-stat"><span>Past deadline</span><b class="${iz.counts.overdue ? "cp-red" : ""}">${num(iz.counts.overdue)}</b></div>
-          <div class="cp-stat"><span>Next deadline</span><b>${iz.next ? `${esc(day(iz.next.erase_at))}` : "–"}</b>${iz.next ? `<small>Customer #${esc(iz.next.id)} · notify from ${esc(day(iz.next.notify_at))}</small>` : ""}</div>
+          <div class="cp-stat"><span>Next deadline</span><b>${iz.next ? `${esc(day(iz.next.erase_at))}` : "–"}</b>${iz.next ? `<small>${term("singular")} #${esc(iz.next.id)} · notify from ${esc(day(iz.next.notify_at))}</small>` : ""}</div>
         </div>
-        ${att.length ? `<div class="cp-tablewrap"><table class="cp-ctable"><thead><tr><th>Customer</th><th>Last activity (IST)</th><th>Notify by</th><th>Erase by</th><th>Status</th></tr></thead><tbody>${att.map((x) => `<tr><td><b>Customer #${esc(x.id)}</b></td><td>${esc(ist(x.last_activity))}</td><td>${esc(ist(x.notify_at))}</td><td>${esc(ist(x.erase_at))}</td><td>${pill(x.status === "overdue" ? ["bad", "Past deadline"] : ["warn", "Notify now"])}</td></tr>`).join("")}</tbody></table></div>`
-          : `<p class="rt-pad muted">No customer is within ${esc(plural(ina?.notice_hours || 0, "hour"))} of the inactivity deadline.${iz.counts.no_activity ? ` ${plural(iz.counts.no_activity, "customer")} ${iz.counts.no_activity === 1 ? "has" : "have"} no sign-in or order on record yet.` : ""}</p>`}` : `<p class="rt-pad muted">${ina ? "Checking…" : ""}</p>`}
+        ${att.length ? `<div class="cp-tablewrap"><table class="cp-ctable"><thead><tr><th>${term("singular")}</th><th>Last activity (IST)</th><th>Notify by</th><th>Erase by</th><th>Status</th></tr></thead><tbody>${att.map((x) => `<tr><td><b>${term("singular")} #${esc(x.id)}</b></td><td>${esc(ist(x.last_activity))}</td><td>${esc(ist(x.notify_at))}</td><td>${esc(ist(x.erase_at))}</td><td>${pill(x.status === "overdue" ? ["bad", "Past deadline"] : ["warn", "Notify now"])}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="rt-pad muted">No ${term("singular", {lower: true})} is within ${esc(plural(ina?.notice_hours || 0, "hour"))} of the inactivity deadline.${iz.counts.no_activity ? ` ${plural(iz.counts.no_activity, term("singular", {lower: true}), term("plural", {lower: true}))} ${iz.counts.no_activity === 1 ? "has" : "have"} no sign-in or order on record yet.` : ""}</p>`}` : `<p class="rt-pad muted">${ina ? "Checking…" : ""}</p>`}
       </section>`;
   }
 
@@ -516,7 +525,7 @@ const Retention = (() => {
     const lock = isNew ? null : Baseline.get()?.retention?.[rule.id];
     if (lock?.keep_min && keepSecs(rule.keep) < keepSecs(lock.keep_min)) return toast(`The law requires keeping this for at least ${keepText(lock.keep_min)} (${lock.ref}).`);
     if (lock?.keep_max && keepSecs(rule.keep) > keepSecs(lock.keep_max)) return toast(`The DPDP baseline allows at most ${keepText(lock.keep_max)} here.`);
-    if (lock?.notice_min && !(rule.notice_hours >= lock.notice_min)) return toast(`Customers must be warned at least ${lock.notice_min} hours before erasure (Rule 8(2)).`);
+    if (lock?.notice_min && !(rule.notice_hours >= lock.notice_min)) return toast(`${term("plural")} must be warned at least ${lock.notice_min} hours before erasure (Rule 8(2)).`);
     S.editRule = null; S.newRule = null;
     edit((d) => { if (isNew) d.rules.push(rule); else d.rules[d.rules.findIndex((x) => x.id === rule.id)] = rule; });
   }

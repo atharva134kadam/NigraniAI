@@ -195,9 +195,9 @@ const Consent = (() => {
             const origin = originOf(e.principal, n);
             if (!isNaN(g) && origin !== "after" && !(ts(e.at) >= g)) continue;     // an existing account, before the notice became mandatory
             add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, origin, detail: origin === "after"
-              ? `${where(e)} was processed for ${p.name}; this customer signed up after the ${n.name} became mandatory, yet no acceptance is recorded.`
-              : !isNaN(g) ? `${where(e)} was processed for ${p.name} after the ${n.name} became mandatory, but this existing customer hasn't accepted it yet.`
-              : `${where(e)} was processed for ${p.name}, but this customer has not accepted the ${n.name}.` });
+              ? `${where(e)} was processed for ${p.name}; this ${term("singular", {lower: true})} signed up after the ${n.name} became mandatory, yet no acceptance is recorded.`
+              : !isNaN(g) ? `${where(e)} was processed for ${p.name} after the ${n.name} became mandatory, but this existing ${term("singular", {lower: true})} hasn't accepted it yet.`
+              : `${where(e)} was processed for ${p.name}, but this ${term("singular", {lower: true})} has not accepted the ${n.name}.` });
           }
           break;
         }
@@ -220,7 +220,7 @@ const Consent = (() => {
             if (!p || p.consent_type !== "opt_in") continue;
             const pr = principals.get(e.principal);
             const v = get(pr, p.consent_field);
-            if (pr && v !== true) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: `${where(e)} was sent for ${p.name}, but this customer's opt-in is ${v === false ? "declined" : "not recorded"}.` });
+            if (pr && v !== true) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: `${where(e)} was sent for ${p.name}, but this ${term("singular", {lower: true})}'s opt-in is ${v === false ? "declined" : "not recorded"}.` });
           }
           break;
         }
@@ -364,33 +364,37 @@ const Consent = (() => {
     const n = items.length, k = custs.length;
     const acts = [...new Set(items.filter((f) => f.event).map((f) => f.event.activity.name.toLowerCase()))];
     const times = items.map((f) => f.at).filter(Boolean).sort();
-    const who = k === 1 ? `Customer #${custs[0]}` : `${num(k)} customers`;
+    const who = k === 1 ? `${term("singular")} #${custs[0]}` : `${num(k)} ${term("plural", {lower: true})}`;
     const noticeName = pol.notices.find((x) => x.id === p.notice)?.name || "notice";
     const base = { customers: custs, events: n, first: times[0], last: times[times.length - 1] };
+    const pluralLower = term("plural", {lower: true});
+    const singularLower = term("singular", {lower: true});
+    const singularCap = term("singular");
+    const pluralCap = term("plural");
     switch (rule.type) {
       case "notice_required": {
         const nt = pol.notices.find((x) => x.id === p.notice), mand = nt?.capture === "mandatory_signup";
         const after = items.some((f) => f.origin === "after");
         if (mand) return { ...base, title: after ? `${who} signed up after the ${noticeName} became mandatory, yet ${k === 1 ? "has" : "have"} no acceptance and ${k === 1 ? "was" : "were"} processed` : `${who} (existing ${k === 1 ? "account" : "accounts"}) used the shop after the ${noticeName} became mandatory, without accepting it`,
-          impact: `${plural(k, "customer")} · ${plural(n, "event")}`,
+          impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
           what: `Their ${joinList(acts)} after ${istShort(nt.since)} IST were processed with no acceptance on record.`,
           why: after ? "Acceptance is mandatory at sign-up, so this should be impossible: the sign-up flow let them through, or didn't save the acceptance." : "These accounts existed before acceptance became mandatory. Once they come back, they must see and accept the notice before more processing.",
-          fix: after ? ["Check the sign-up flow: the acceptance must be saved before the account is created.", "Ask these customers to accept the notice at their next sign-in."] : ["Show the notice at sign-in to existing customers who haven't accepted it, and block checkout until they do.", "Check again after the change: this clears once they accept."] };
-        return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed without accepting the ${noticeName}`, impact: `${plural(k, "customer")} · ${plural(n, "event")}`,
+          fix: after ? ["Check the sign-up flow: the acceptance must be saved before the account is created.", `Ask these ${pluralLower} to accept the notice at their next sign-in.`] : ["Show the notice at sign-in to existing ${pluralLower} who haven't accepted it, and block checkout until they do.", "Check again after the change: this clears once they accept."] };
+        return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed without accepting the ${noticeName}`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
           what: `Their ${joinList(acts)} were still processed.`,
           why: "Processing on the basis of consent needs a notice first and consent before use. These events have neither on record.",
-          fix: ["Stop processing for these customers until the notice is accepted.", `Ask ${k === 1 ? "this customer" : "these customers"} to accept the current ${noticeName}.`, "Check whether sign-up or checkout lets people skip the notice."] };
+          fix: ["Stop processing for these ${pluralLower} until the notice is accepted.", `Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept the current ${noticeName}.`, "Check whether sign-up or checkout lets people skip the notice."] };
       }
-      case "before_consent": return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed before giving consent`, impact: `${plural(k, "customer")} · ${plural(n, "event")}`,
-        what: `${cap(joinList(acts))} between ${istShort(base.first)} and ${istShort(base.last)} IST came before the customer's recorded consent.`,
+      case "before_consent": return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed before giving consent`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+        what: `${cap(joinList(acts))} between ${istShort(base.first)} and ${istShort(base.last)} IST came before the ${singularLower}'s recorded consent.`,
         why: "The DPDP Act expects consent before data is processed for a purpose. Asking afterwards leaves these events without a recorded basis.",
         fix: ["Show the notice before checkout, and block placing an order until it is accepted.", "Review these events and record the basis for each one your team decides to keep.", "Check again after the change: this issue clears when no new event comes before consent."] };
       case "opt_in_required": {
         const ps = [...new Set(items.map((f) => pol.purposes.find((x) => x.id === f.purpose)?.name).filter(Boolean))];
-        return { ...base, title: `${plural(n, "message")} for ${joinList(ps) || "an opt-in purpose"} without an opt-in`, impact: `${plural(k, "customer")} · ${plural(n, "event")}`,
-          what: "Sent to customers whose opt-in is declined or not recorded.",
+        return { ...base, title: `${plural(n, "message")} for ${joinList(ps) || "an opt-in purpose"} without an opt-in`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+          what: `Sent to ${pluralLower} whose opt-in is declined or not recorded.`,
           why: "Opt-in purposes need their own consent, and a withdrawn opt-in must stop the processing it covered.",
-          fix: ["Send opt-in purposes only to customers whose opt-in is on.", "Check the sending job filters on the opt-in field."] };
+          fix: ["Send opt-in purposes only to ${pluralLower} whose opt-in is on.", "Check the sending job filters on the opt-in field."] };
       }
       case "undeclared_purpose": {
         const vals = [...new Set(items.map((f) => (f.event?.activity.type_column ? `${f.event.activity.name.toLowerCase()} of type ${f.event.typeValue ?? "empty"}` : f.event?.activity.name.toLowerCase())).filter(Boolean))];
@@ -401,33 +405,33 @@ const Consent = (() => {
       }
       case "notice_outdated": {
         const cur = pol.notices.find((x) => x.id === p.notice)?.current_version || "";
-        if (items.every((f) => f.kind === "not_saved")) return { ...base, title: `${who} accepted the privacy notice, but no ${noticeName} acceptance is saved`, impact: plural(k, "customer"),
-          what: `Accepting the ${noticeName} is mandatory, so ${k === 1 ? "this customer" : "these customers"} must have accepted it, but the record is missing.`,
+        if (items.every((f) => f.kind === "not_saved")) return { ...base, title: `${who} accepted the privacy notice, but no ${noticeName} acceptance is saved`, impact: plural(k, pluralLower),
+          what: `Accepting the ${noticeName} is mandatory, so ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} must have accepted it, but the record is missing.`,
           why: "If the acceptance isn't stored, you can't prove it. DPDP expects the fiduciary to be able to show the consent it relies on.",
-          fix: ["Check that the website saves the Terms acceptance (and its time and version) when the checkbox is ticked.", `Ask ${k === 1 ? "this customer" : "these customers"} to accept the ${noticeName} again so the record exists.`] };
-        return { ...base, title: `${who} ${k === 1 ? "has" : "have"} not accepted the current ${noticeName}`, impact: plural(k, "customer"),
-          what: `The current version is ${cur}. ${k === 1 ? "This customer" : "These customers"} accepted another notice but not this version.`,
+          fix: ["Check that the website saves the Terms acceptance (and its time and version) when the checkbox is ticked.", `Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept the ${noticeName} again so the record exists.`] };
+        return { ...base, title: `${who} ${k === 1 ? "has" : "have"} not accepted the current ${noticeName}`, impact: plural(k, pluralLower),
+          what: `The current version is ${cur}. ${k === 1 ? "This ${singularLower}" : "These ${pluralLower}"} accepted another notice but not this version.`,
           why: "Consent should be to the notice that is in force. A changed notice needs fresh consent.",
-          fix: [`Ask ${k === 1 ? "this customer" : "these customers"} to accept version ${cur}.`, "Until then, review processing that relies on the older version."] };
+          fix: [`Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept version ${cur}.`, "Until then, review processing that relies on the older version."] };
       }
-      case "signup_gate": return { ...base, title: `${who} signed up after acceptance became mandatory, but no acceptance is recorded`, impact: plural(k, "customer"),
+      case "signup_gate": return { ...base, title: `${who} signed up after acceptance became mandatory, but no acceptance is recorded`, impact: plural(k, pluralLower),
         what: "Accepting the notices is mandatory at sign-up, so every new account should have an acceptance with a time and version.",
         why: "Either the sign-up flow let them skip it, or it didn't save the record. Without the record there's no proof of consent.",
-        fix: ["Check the sign-up flow on the website: block account creation until the acceptance is saved.", "Ask these customers to accept at their next sign-in.", "This should stay at zero; anything here is a website bug."] };
+        fix: ["Check the sign-up flow on the website: block account creation until the acceptance is saved.", `Ask these ${pluralLower} to accept at their next sign-in.`, "This should stay at zero; anything here is a website bug."] };
       case "legacy_reacceptance": return { ...base, title: `${who} from before acceptance became mandatory ${k === 1 ? "hasn't" : "haven't"} accepted yet`, impact: plural(k, "existing account"),
         what: `${k === 1 ? "This account was" : "These accounts were"} created before the sign-up checkbox existed, so ${k === 1 ? "it" : "they"} never saw it.`,
-        why: "Existing customers must get the notice too, as soon as reasonably practicable. They count as compliant once they accept.",
-        fix: ["Show the privacy notice and Terms at the next sign-in, and block checkout until accepted.", "Optionally email them the notice with a link to accept.", "Remove test or seed accounts that aren't real customers."] };
-      case "after_erasure": return { ...base, title: `${plural(n, "event")} after an erasure request`, impact: `${plural(k, "customer")} · ${plural(n, "event")}`,
-        what: "Data was processed after the customer asked to be erased.",
-        why: "Once a customer asks for erasure, their data must be erased and no longer processed, unless a law requires keeping it.",
-        fix: ["Stop processing for customers who asked for erasure.", "Check that the erasure job runs on time."] };
+        why: "Existing ${pluralLower} must get the notice too, as soon as reasonably practicable. They count as compliant once they accept.",
+        fix: ["Show the privacy notice and Terms at the next sign-in, and block checkout until accepted.", "Optionally email them the notice with a link to accept.", "Remove test or seed accounts that aren't real ${pluralLower}."] };
+      case "after_erasure": return { ...base, title: `${plural(n, "event")} after an erasure request`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+        what: "Data was processed after the ${singularLower} asked to be erased.",
+        why: "Once a ${singularLower} asks for erasure, their data must be erased and no longer processed, unless a law requires keeping it.",
+        fix: ["Stop processing for ${pluralLower} who asked for erasure.", "Check that the erasure job runs on time."] };
       case "unknown_principal": {
         const ids = [...new Set(items.map((f) => f.principal).filter((x) => x != null))];
-        return { ...base, title: `${plural(n, "event")} not linked to a known customer`, impact: plural(n, "event"),
-          what: ids.length ? `They belong to customer ${joinList(ids.map((i) => "#" + i))}, who has no customer record.` : "These rows carry no customer id, so their consent cannot be checked.",
-          why: "Without a customer record, there is no way to show which consent or notice covered this processing.",
-          fix: ["Find the missing customer record, or remove the orphaned rows.", "Make sure every new row stores the customer id."] };
+        return { ...base, title: `${plural(n, "event")} not linked to a known ${singularLower}`, impact: plural(n, "event"),
+          what: ids.length ? `They belong to ${singularLower} ${joinList(ids.map((i) => "#" + i))}, who has no ${singularLower} record.` : `These rows carry no ${singularLower} id, so their consent cannot be checked.`,
+          why: `Without a ${singularLower} record, there is no way to show which consent or notice covered this processing.`,
+          fix: [`Find the missing ${singularLower} record, or remove the orphaned rows.`, `Make sure every new row stores the ${singularLower} id.`] };
       }
       case "inventory_drift": {
         const tables = [...new Set(items.map((f) => f.table))];
@@ -536,7 +540,7 @@ const Consent = (() => {
       </section>`;
   }
   function passLabel(r) {
-    return { opt_in_required: "Opt-in purposes only reach customers who opted in", after_erasure: "No processing after an erasure request", undeclared_purpose: "Every event has a declared purpose", before_consent: "No processing before consent", notice_required: "Every customer accepted the notice", notice_outdated: "Everyone is on the current notice", unknown_principal: "Every event belongs to a known customer", inventory_drift: "Consent records match the declared inventory", signup_gate: "Every account created since go-live accepted at sign-up", legacy_reacceptance: "Every existing account has accepted" }[r.type] || r.name;
+    return { opt_in_required: `Opt-in purposes only reach ${term("plural", {lower: true})} who opted in`, after_erasure: "No processing after an erasure request", undeclared_purpose: "Every event has a declared purpose", before_consent: "No processing before consent", notice_required: `Every ${term("singular", {lower: true})} accepted the notice`, notice_outdated: "Everyone is on the current notice", unknown_principal: "Every event belongs to a known " + term("singular", {lower: true}), inventory_drift: "Consent records match the declared inventory", signup_gate: "Every account created since go-live accepted at sign-up", legacy_reacceptance: "Every existing account has accepted" }[r.type] || r.name;
   }
 
   /* ---------------- Customers ---------------- */
@@ -599,14 +603,14 @@ const Consent = (() => {
       : c.status === "unsaved" && n.capture === "mandatory_signup" ? `<span class="cp-red">Not saved</span>` : c.origin === "before" || c.origin === "unknown" ? `<span class="muted">Not yet (existing)</span>` : `<span class="muted">Not accepted</span>`; };
     const optCell = (c) => { const o = c.optIns.find((x) => x.purpose.id === optIn?.id); return !o ? "—" : o.value === true ? "Opted in" : o.value === false ? "Declined" : `<span class="muted">Not recorded</span>`; };
     const hint = C.lookup
-      ? `<div class="cp-lookup">${plural(C.lookup.ids.length, "customer")} ${C.lookup.ids.length === 1 ? "matches" : "match"} that ${esc(C.lookup.kind)} <button class="link" data-act="clear-lookup">Clear</button></div>`
+      ? `<div class="cp-lookup">${plural(C.lookup.ids.length, term("singular", {lower: true}), term("plural", {lower: true}))} ${C.lookup.ids.length === 1 ? "matches" : "match"} that ${esc(C.lookup.kind)} <button class="link" data-act="clear-lookup">Clear</button></div>`
       : q && lookupLike(q) ? `<div class="cp-lookup muted">Press Enter or Search to look up this ${/@/.test(q) ? "email" : "phone number"}.</div>`
-      : q && !/^#?\d{1,9}$/.test(q) ? `<div class="cp-lookup muted">Type a customer number, a full email address, or a phone number with at least 10 digits.</div>` : "";
-    return `<section class="panel cp-cpanel" aria-label="Customers">
+      : q && !/^#?\d{1,9}$/.test(q) ? `<div class="cp-lookup muted">Type a ${term("singular", {lower: true})} number, a full email address, or a phone number with at least 10 digits.</div>` : "";
+    return `<section class="panel cp-cpanel" aria-label="${term("plural")}">
       <div class="cp-ctools">
         <form class="cp-search" data-lookup-form role="search">
-          <label for="cpCustQ" class="sr-only">Search customers</label>
-          <input id="cpCustQ" type="search" placeholder="Customer number, email or phone" value="${esc(C.custQuery)}" data-cust-q autocomplete="off">
+          <label for="cpCustQ" class="sr-only">Search ${term("plural", {lower: true})}</label>
+          <input id="cpCustQ" type="search" placeholder="${term("singular")} number, email or phone" value="${esc(C.custQuery)}" data-cust-q autocomplete="off">
           <button type="submit" class="btn primary" ${C.lookupBusy ? "disabled" : ""}>${C.lookupBusy ? "Searching…" : "Search"}</button>
         </form>
         <label class="cp-select"><span>Issue</span><select data-cust-rule>
@@ -615,26 +619,26 @@ const Consent = (() => {
         <label class="cp-select"><span>Sort</span><select data-cust-sort>
           <option value="issues" ${C.custSort === "issues" ? "selected" : ""}>Most issues</option>
           <option value="recent" ${C.custSort === "recent" ? "selected" : ""}>Latest activity</option>
-          <option value="id" ${C.custSort === "id" ? "selected" : ""}>Customer number</option>
+          <option value="id" ${C.custSort === "id" ? "selected" : ""}>${term("singular")} number</option>
         </select></label>
       </div>
       <div class="cp-chips" role="group" aria-label="Consent status">${STATUS_FILTERS.filter(([k]) => counts[k] || k === "all" || k === "action" || k === C.custFilter).map(([k, l]) => `<button class="cp-chip${C.custFilter === k ? " on" : ""}" data-cust-filter="${k}" aria-pressed="${C.custFilter === k}">${l} · ${num(counts[k])}</button>`).join("")}</div>
       ${hint}
       <div class="cp-tablewrap"><table class="cp-ctable">
-        <thead><tr><th>Customer</th><th>Consent</th><th>Account</th>${P().notices.map((n) => `<th>${esc(n.name)}</th>`).join("")}${optIn ? `<th>${esc(optIn.name)}</th>` : ""}<th class="num">Issues</th><th>Last activity (IST)</th></tr></thead>
+        <thead><tr><th>${term("singular")}</th><th>Consent</th><th>Account</th>${P().notices.map((n) => `<th>${esc(n.name)}</th>`).join("")}${optIn ? `<th>${esc(optIn.name)}</th>` : ""}<th class="num">Issues</th><th>Last activity (IST)</th></tr></thead>
         <tbody>${page.length ? page.map((c) => `
           <tr data-cust="${esc(c.id)}">
-            <td><button class="link strong" data-cust="${esc(c.id)}">Customer #${esc(c.id)}</button></td>
+            <td><button class="link strong" data-cust="${esc(c.id)}">${term("singular")} #${esc(c.id)}</button></td>
             <td><span class="cp-status ${STATUS[c.status][1]}" title="${esc(STATUS[c.status][2])}">${STATUS[c.status][0]}</span></td>
             <td class="nowrap">${originCell(c)}</td>
             ${P().notices.map((n) => `<td>${notice(c, n)}</td>`).join("")}
             ${optIn ? `<td>${optCell(c)}</td>` : ""}
             <td class="num">${c.findings ? `<b class="cp-red">${num(c.findings)}</b>` : "—"}</td>
             <td class="nowrap">${c.lastAt ? esc(istShort(c.lastAt)) : "—"}</td>
-          </tr>`).join("") : `<tr><td colspan="9" class="cp-none">No customers match these filters.</td></tr>`}</tbody>
+          </tr>`).join("") : `<tr><td colspan="9" class="cp-none">No ${term("plural", {lower: true})} match these filters.</td></tr>`}</tbody>
       </table></div>
       <div class="cp-cfoot">
-        <span>${list.length ? `Showing ${num(start + 1)}–${num(start + page.length)} of ${num(list.length)}` : "0 customers"}</span>
+        <span>${list.length ? `Showing ${num(start + 1)}–${num(start + page.length)} of ${num(list.length)} ${term("plural", {lower: true})}` : `0 ${term("plural", {lower: true})}`}</span>
         <div class="cp-pager">
           <label class="cp-select"><span>Per page</span><select data-cust-size>${[25, 50, 100].map((n) => `<option ${C.custPageSize === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
           <button class="btn ghost sm" data-page="prev" ${C.custPage === 0 ? "disabled" : ""}>Previous</button>
@@ -682,7 +686,7 @@ const Consent = (() => {
     return `<section class="cp-detail" aria-labelledby="cpCustTitle">
       <div class="panel cp-dhead">
         <div class="cp-dtitle">
-          <div><div class="cp-titlerow"><h2 id="cpCustTitle">Customer #${esc(c.id)}</h2><span class="cp-pill ${tone}" title="${esc(STATUS[c.status][2])}">${label}</span></div>
+          <div><div class="cp-titlerow"><h2 id="cpCustTitle">${term("singular")} #${esc(c.id)}</h2><span class="cp-pill ${tone}" title="${esc(STATUS[c.status][2])}">${label}</span></div>
           <p>${c.findings ? `${plural(c.findings, "issue")} across ${plural(flaggedEvents, "event")}` : "No issues"} · ${plural(c.events, "processing event")}</p></div>
           ${c.findings ? `<button class="btn ghost" data-act="csv-customer">Export evidence</button>` : ""}
         </div>
@@ -702,7 +706,7 @@ const Consent = (() => {
     if (c.erasureAt) items.push({ at: c.erasureAt, kind: "erasure", title: "Asked for erasure", detail: "" });
     if (c.erasedAt) items.push({ at: c.erasedAt, kind: "erasure", title: "Data erased", detail: "" });
     const dated = items.filter((i) => i.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    if (!dated.length) return `<div class="panel cp-empty"><p>No consent or processing events for this customer.</p></div>`;
+    if (!dated.length) return `<div class="panel cp-empty"><p>No consent or processing events for this ${term("singular", {lower: true})}.</p></div>`;
 
     // Group processing events by minute; consent events stand alone.
     const groups = [];
@@ -817,14 +821,16 @@ const Consent = (() => {
       : tok(pol.notices.find((n) => n.id === p.notice)?.name || "a notice"));
     const gmax = Baseline.get()?.policy?.[r.id]?.grace_max;
     const secs = () => (edit ? `<input name="grace_seconds" type="number" min="0" ${gmax != null ? `max="${gmax}"` : ""} step="1" value="${esc(p.grace_seconds ?? 0)}" aria-label="Grace period in seconds"> seconds${gmax != null ? ` (at most ${num(gmax)})` : ""}` : tok(`${num(p.grace_seconds || 0)} seconds`));
+    const singularLower = term("singular", {lower: true});
+    const pluralLower = term("plural", {lower: true});
     switch (r.type) {
-      case "notice_required": return `Flag any processing for a customer who hasn’t accepted the ${noticeSel()}.`;
-      case "before_consent": return `Flag processing that happens before the customer gives consent, allowing ${secs()} of grace.`;
-      case "opt_in_required": { const ns = pol.purposes.filter((x) => x.legal_basis === "consent" && x.consent_type === "opt_in").map((x) => tok(x.name)); return `Flag processing for an opt-in purpose (${ns.join(", ") || "none declared"}) when the customer hasn’t opted in.`; }
-      case "notice_outdated": { const n = pol.notices.find((x) => x.id === p.notice); return `Flag customers whose accepted version of the ${noticeSel()} isn’t the current one${!edit && n ? ` (${tok(n.current_version)})` : ""}.`; }
-      case "after_erasure": return `Flag processing after a customer asks for erasure, allowing ${secs()} of grace.`;
+      case "notice_required": return `Flag any processing for a ${singularLower} who hasn’t accepted the ${noticeSel()}.`;
+      case "before_consent": return `Flag processing that happens before the ${singularLower} gives consent, allowing ${secs()} of grace.`;
+      case "opt_in_required": { const ns = pol.purposes.filter((x) => x.legal_basis === "consent" && x.consent_type === "opt_in").map((x) => tok(x.name)); return `Flag processing for an opt-in purpose (${ns.join(", ") || "none declared"}) when the ${singularLower} hasn’t opted in.`; }
+      case "notice_outdated": { const n = pol.notices.find((x) => x.id === p.notice); return `Flag ${pluralLower} whose accepted version of the ${noticeSel()} isn’t the current one${!edit && n ? ` (${tok(n.current_version)})` : ""}.`; }
+      case "after_erasure": return `Flag processing after a ${singularLower} asks for erasure, allowing ${secs()} of grace.`;
       case "undeclared_purpose": return "Flag processing that matches none of the declared purposes.";
-      case "unknown_principal": return "Flag processing that can’t be linked to a customer record.";
+      case "unknown_principal": return `Flag processing that can’t be linked to a ${singularLower} record.`;
       case "inventory_drift": { const t = [].concat(p.tables || []); return `Flag differences between ${edit ? `<input name="tables" type="text" value="${esc(t.join(", "))}" aria-label="Tables, comma-separated">` : t.map(tok).join(", ") || "no tables"} and the declared data inventory.`; }
       default: return esc(r.name);
     }

@@ -1,6 +1,6 @@
 /* Usage & plan: what the company (or this person) has used in the billing cycle, against the plan.
    Meters are counted by consent_service (the browser can't change them): log lines analysed,
-   detector and model runs, AI questions / tokens / files, customer lookups, incidents, API
+   detector and model runs, AI questions / tokens / files, ${term("singular", {lower: true})} lookups, incidents, API
    requests and seats. The plan (set by whoever has usage:ManagePlan) gives each billed meter an
    allowance, an overage price and, for AI, lookups and seats only, a hard limit. Monitoring is
    never blocked. Uses session / refreshSession / can / show / ME from app.js. */
@@ -184,7 +184,7 @@ const Usage = (() => {
         <div class="us-save"><span class="muted">${S.draft ? "Unsaved changes." : "No changes."} The estimate and limits update as soon as you save.</span>
           ${S.draft ? `<button type="button" class="btn ghost" data-act="discard">Discard</button>` : ""}<button type="submit" class="btn primary" ${S.draft ? "" : "disabled"}>Save plan</button></div>
       </form>
-      <p class="rt-note">Hard limits apply to AI, customer lookups and seats only; breach monitoring is never blocked.</p>`;
+      <p class="rt-note">Hard limits apply to AI, ${term("singular", {lower: true})} lookups and seats only; breach monitoring is never blocked.</p>`;
   }
   function readPlanForm(form) {
     const p = JSON.parse(JSON.stringify(S.draft || S.r.plan)); p.user_caps = p.user_caps || {};
