@@ -1,0 +1,16 @@
+{
+ "labels": {
+  "active_sessions": "Active sessions",
+  "addresses": "Addresses",
+  "addresses_deleted": "Addresses deleted",
+  "email_replaced": "Email replaced",
+  "marketing_off": "Marketing off",
+  "phone_removed": "Phone removed",
+  "profile_anonymised": "Profile anonymised",
+  "reviews": "Reviews",
+  "sessions_revoked": "Sessions revoked",
+  "wishlist": "Wishlist",
+  "wishlist_deleted": "Wishlist deleted"
+ },
+ "requests": []
+}

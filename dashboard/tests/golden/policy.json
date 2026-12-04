@@ -1,0 +1,333 @@
+{
+ "activities": [
+  {
+   "id": "orders",
+   "name": "Orders",
+   "principal_column": "customer_id",
+   "principal_via": null,
+   "purpose": "order_fulfilment",
+   "table": "customer_orders",
+   "time_column": "created_at",
+   "type_column": "",
+   "type_map": {}
+  },
+  {
+   "id": "payments",
+   "name": "Payments",
+   "principal_column": "customer_id",
+   "principal_via": {
+    "column": "order_id",
+    "key": "id",
+    "principal_column": "customer_id",
+    "table": "customer_orders"
+   },
+   "purpose": "payment",
+   "table": "payments",
+   "time_column": "created_at",
+   "type_column": "",
+   "type_map": {}
+  },
+  {
+   "id": "addresses",
+   "name": "Saved addresses",
+   "principal_column": "customer_id",
+   "principal_via": null,
+   "purpose": "delivery",
+   "table": "customer_addresses",
+   "time_column": "created_at",
+   "type_column": "",
+   "type_map": {}
+  },
+  {
+   "id": "wishlist",
+   "name": "Wishlist",
+   "principal_column": "customer_id",
+   "principal_via": null,
+   "purpose": "account",
+   "table": "customer_wishlist",
+   "time_column": "added_at",
+   "type_column": "",
+   "type_map": {}
+  },
+  {
+   "id": "reviews",
+   "name": "Reviews",
+   "principal_column": "customer_id",
+   "principal_via": null,
+   "purpose": "account",
+   "table": "product_reviews",
+   "time_column": "created_at",
+   "type_column": "",
+   "type_map": {}
+  },
+  {
+   "id": "notifications",
+   "name": "Notifications",
+   "principal_column": "recipient_id",
+   "principal_via": null,
+   "purpose": "",
+   "table": "notifications",
+   "time_column": "created_at",
+   "type_column": "type",
+   "type_map": {
+    "ORDER": "order_fulfilment",
+    "PAYMENT": "payment",
+    "PROMOTION": "marketing"
+   }
+  }
+ ],
+ "change_note": "Acceptance of the privacy notice and Terms is mandatory at sign-up since 15 Oct 2026, 12:16 PM IST. Existing accounts are asked at their next sign-in (R10); accounts created since must have it (R9). Sign-up time read from auth_users.created_at; duplicate consent columns read as fallbacks.",
+ "field_map": {
+  "consent_updated_at": [
+   "2.Terms_updated_at(2)",
+   "consent_updated_at"
+  ],
+  "consented_at": [
+   "2.Terms_consented_at",
+   "consented_at"
+  ],
+  "deletion_requested_at": "deletion_requested_at",
+  "erased_at": "erased_at",
+  "marketing": [
+   "marketing_consent(optional)",
+   "marketing_consent"
+  ],
+  "notice_version": [
+   "consent_notice_version(2)",
+   "consent_notice_version"
+  ],
+  "terms_accepted": [
+   "Terms_and_Condition",
+   "terms_accepted"
+  ],
+  "terms_accepted_at": [
+   "Terms_accepted_at_Time",
+   "terms_accepted_at"
+  ],
+  "terms_version": "Terms_version"
+ },
+ "inventory": {
+  "customers": [
+   "id",
+   "auth_user_id",
+   "name",
+   "email",
+   "phone",
+   "created_at",
+   "marketing_consent",
+   "consent_notice_version",
+   "consented_at",
+   "consent_updated_at",
+   "deletion_requested_at",
+   "erased_at"
+  ]
+ },
+ "name": "ShopSmart consent & purpose policy",
+ "notices": [
+  {
+   "capture": "mandatory_signup",
+   "current_version": "v1-2026-10",
+   "field": "notice_version",
+   "id": "privacy_notice",
+   "name": "Privacy notice",
+   "required": true
+  },
+  {
+   "capture": "mandatory_signup",
+   "current_version": "2026-10-15",
+   "field": "terms_version",
+   "id": "terms",
+   "name": "Terms & Conditions",
+   "required": true
+  }
+ ],
+ "principal": {
+  "id_column": "id",
+  "table": "customers"
+ },
+ "purposes": [
+  {
+   "consent_field": "",
+   "consent_type": "notice",
+   "data_categories": [
+    "identity",
+    "contact",
+    "customer content",
+    "credentials"
+   ],
+   "description": "Sign-in, profile, wishlist and reviews",
+   "id": "account",
+   "legal_basis": "consent",
+   "name": "Account"
+  },
+  {
+   "consent_field": "",
+   "consent_type": "notice",
+   "data_categories": [
+    "transaction",
+    "contact",
+    "address",
+    "financial",
+    "identity"
+   ],
+   "description": "Placing and tracking orders, order updates",
+   "id": "order_fulfilment",
+   "legal_basis": "consent",
+   "name": "Order fulfilment"
+  },
+  {
+   "consent_field": "",
+   "consent_type": "notice",
+   "data_categories": [
+    "address",
+    "contact",
+    "identity"
+   ],
+   "description": "Saved delivery addresses and recipients",
+   "id": "delivery",
+   "legal_basis": "consent",
+   "name": "Delivery"
+  },
+  {
+   "consent_field": "",
+   "consent_type": "notice",
+   "data_categories": [
+    "financial"
+   ],
+   "description": "Payments via Razorpay, refunds, payment updates",
+   "id": "payment",
+   "legal_basis": "consent",
+   "name": "Payment"
+  },
+  {
+   "consent_field": "marketing",
+   "consent_type": "opt_in",
+   "data_categories": [
+    "contact",
+    "identity"
+   ],
+   "description": "Promotional messages to customers who opted in",
+   "id": "marketing",
+   "legal_basis": "consent",
+   "name": "Marketing"
+  }
+ ],
+ "rules": [
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.5, s.6",
+   "enabled": true,
+   "id": "R1",
+   "name": "Processing without an accepted privacy notice",
+   "params": {
+    "notice": "privacy_notice"
+   },
+   "severity": "high",
+   "type": "notice_required"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.6(1)",
+   "enabled": true,
+   "id": "R2",
+   "name": "Processing before consent was given",
+   "params": {
+    "grace_seconds": 60
+   },
+   "severity": "high",
+   "type": "before_consent"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.6(1), s.6(6)",
+   "enabled": true,
+   "id": "R3",
+   "name": "Opt-in purpose without consent",
+   "params": {},
+   "severity": "critical",
+   "type": "opt_in_required"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.5(1), s.6(1)",
+   "enabled": true,
+   "id": "R4",
+   "name": "Processing for an undeclared purpose",
+   "params": {},
+   "severity": "high",
+   "type": "undeclared_purpose"
+  },
+  {
+   "dpdp_ref": "DPDP Rules 2025 · Rule 3",
+   "enabled": true,
+   "id": "R5",
+   "name": "Consent given to an outdated notice",
+   "params": {
+    "notice": "terms"
+   },
+   "severity": "medium",
+   "type": "notice_outdated"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.8(7), s.12(3)",
+   "enabled": true,
+   "id": "R6",
+   "name": "Processing after an erasure request",
+   "params": {
+    "grace_seconds": 120
+   },
+   "severity": "critical",
+   "type": "after_erasure"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.8(1)",
+   "enabled": true,
+   "id": "R7",
+   "name": "Processing not linked to a known data principal",
+   "params": {},
+   "severity": "medium",
+   "type": "unknown_principal"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.5, s.8(1)",
+   "enabled": true,
+   "id": "R8",
+   "name": "Consent records differ from the declared inventory",
+   "params": {
+    "tables": [
+     "customers"
+    ]
+   },
+   "severity": "medium",
+   "type": "inventory_drift"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.5, s.6",
+   "enabled": true,
+   "id": "R9",
+   "name": "Account created after acceptance became mandatory, with no acceptance recorded",
+   "params": {},
+   "severity": "critical",
+   "type": "signup_gate"
+  },
+  {
+   "dpdp_ref": "DPDP Act 2023 · s.5(2)",
+   "enabled": true,
+   "id": "R10",
+   "name": "Existing accounts that haven't accepted the mandatory notice yet",
+   "params": {},
+   "severity": "low",
+   "type": "legacy_reacceptance"
+  }
+ ],
+ "signup": {
+  "column": [
+   "created_at"
+  ],
+  "first_activity": true,
+  "via": {
+   "column": "auth_user_id",
+   "key": "id",
+   "table": "auth_users",
+   "time": "created_at"
+  }
+ },
+ "source": "ShopSmart Customer Data Inventory, 15 Oct 2026",
+ "version": 3
+}

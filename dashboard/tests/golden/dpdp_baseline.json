@@ -1,0 +1,150 @@
+{
+ "breach": {
+  "anomaly": {
+   "enabled": true,
+   "sensitivity_min": "medium"
+  },
+  "clocks_max": {
+   "board_initial_hours": {
+    "max": 72,
+    "why": "The Board must be told without delay (Rule 7(2)(a)); the target cannot exceed the 72-hour report"
+   },
+   "board_report_hours": {
+    "max": 72,
+    "why": "The detailed report to the Board is due within 72 hours (Rule 7(2)(b))"
+   },
+   "cert_in_hours": {
+    "max": 6,
+    "why": "CERT-In must be told within 6 hours (CERT-In Directions, 28 April 2022)"
+   },
+   "principals_hours": {
+    "max": 72,
+    "why": "Affected customers must be told without delay (Rule 7(1)); the target cannot exceed 72 hours"
+   }
+  },
+  "detectors": {
+   "D1": {
+    "auto_open": true,
+    "ref": "DPDP Act 2023 · s.8(5) · CERT-In: unauthorised access",
+    "severity_min": "high",
+    "threshold_max": 20
+   },
+   "D2": {
+    "auto_open": false,
+    "ref": "DPDP Act 2023 · s.2(u) (loss of access)",
+    "severity_min": "medium",
+    "threshold_max": 5
+   },
+   "D3": {
+    "auto_open": false,
+    "ref": "DPDP Act 2023 · s.2(u) (accidental disclosure), s.8(5)",
+    "severity_min": "medium",
+    "threshold_max": 1
+   },
+   "D4": {
+    "auto_open": true,
+    "ref": "DPDP Act 2023 · s.8(5) · CERT-In: data breach / data leak",
+    "severity_min": "critical",
+    "threshold_max": 500
+   },
+   "D5": {
+    "auto_open": false,
+    "ref": "DPDP Act 2023 · s.8(5) (access control)",
+    "severity_min": "low",
+    "threshold_max": 1
+   },
+   "D6": {
+    "auto_open": false,
+    "ref": "DPDP Act 2023 · s.2(u) (alteration, loss of access)",
+    "severity_min": "medium",
+    "threshold_max": 1
+   },
+   "D7": {
+    "auto_open": false,
+    "ref": "DPDP Act 2023 · s.8(7), s.12(3)",
+    "severity_min": "medium",
+    "threshold_max": 3
+   }
+  }
+ },
+ "policy": {
+  "R1": {
+   "ref": "DPDP Act 2023 · s.5, s.6",
+   "severity_min": "high"
+  },
+  "R2": {
+   "grace_max": 600,
+   "ref": "DPDP Act 2023 · s.6(1)",
+   "severity_min": "high"
+  },
+  "R3": {
+   "ref": "DPDP Act 2023 · s.6(1), s.6(6)",
+   "severity_min": "critical"
+  },
+  "R4": {
+   "ref": "DPDP Act 2023 · s.5(1), s.6(1)",
+   "severity_min": "high"
+  },
+  "R5": {
+   "ref": "DPDP Rules 2025 · Rule 3",
+   "severity_min": "medium"
+  },
+  "R6": {
+   "grace_max": 2592000,
+   "ref": "DPDP Act 2023 · s.8(7), s.12(3)",
+   "severity_min": "critical"
+  },
+  "R7": {
+   "ref": "DPDP Act 2023 · s.8(1)",
+   "severity_min": "medium"
+  },
+  "R8": {
+   "ref": "DPDP Act 2023 · s.5, s.8(1)",
+   "severity_min": "medium"
+  }
+ },
+ "retention": {
+  "E1": {
+   "keep_max": {
+    "n": 30,
+    "unit": "days"
+   },
+   "ref": "DPDP Act 2023 · s.12(3), s.8(7)",
+   "why": "Erasure after a request (s.12(3)) must happen; NigraniAI allows at most 30 days to complete it."
+  },
+  "I1": {
+   "keep_max": {
+    "n": 3,
+    "unit": "years"
+   },
+   "notice_min": 48,
+   "ref": "DPDP Rules 2025 · Rule 8(1)–(2), Third Schedule",
+   "why": "Erase after the inactivity period, warning the customer at least 48 hours before (Rule 8(1)-(2))."
+  },
+  "L1": {
+   "keep_min": {
+    "n": 8,
+    "unit": "years"
+   },
+   "ref": "CGST Act 2017 · s.36 (retention required by law, DPDP Act s.8(7))",
+   "why": "Kept because another law requires it (DPDP Act s.8(7))."
+  },
+  "L2": {
+   "keep_min": {
+    "n": 8,
+    "unit": "years"
+   },
+   "ref": "CGST Act 2017 · s.36 (retention required by law, DPDP Act s.8(7))",
+   "why": "Kept because another law requires it (DPDP Act s.8(7))."
+  },
+  "L3": {
+   "keep_min": {
+    "n": 1,
+    "unit": "years"
+   },
+   "ref": "DPDP Rules 2025 · Rule 8(3)",
+   "why": "Logs of processing must be kept for at least one year (Rule 8(3))."
+  }
+ },
+ "version": "DPDP Act 2023 · DPDP Rules 2025 · CERT-In Directions 2022"
+}

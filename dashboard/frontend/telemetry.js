@@ -73,13 +73,13 @@ const Telemetry = (() => {
 
   /* ---------- REST (guardrail schema, signed-in user via authedFetch) ---------- */
   const headers = (extra = {}) => ({ "Accept-Profile": SCHEMA, ...extra });
-  function url(path, pairs) {
-    const u = new URL(`${DASH_URL}/rest/v1${path}`);
+  async function url(path, pairs) {
+    const u = await LogStore.url(path.slice(1));   // activity_logs: Supabase or ClickHouse (app.js)
     for (const [k, v] of pairs) if (v !== "" && v != null) u.searchParams.append(k, v);
     return u;
   }
   async function get(path, pairs) {
-    const r = await authedFetch(url(path, pairs), { headers: headers() });
+    const r = await authedFetch(await url(path, pairs), { headers: headers() });
     if (!r.ok) {
       let m = `HTTP ${r.status}`;
       try { const j = await r.json(); m = j.message || m; } catch {}
@@ -88,7 +88,7 @@ const Telemetry = (() => {
     return r.json();
   }
   async function count(pairs) {
-    const r = await authedFetch(url(TABLE, [["select", "id"], ...pairs]), { method: "HEAD", headers: headers({ Prefer: "count=exact" }) });
+    const r = await authedFetch(await url(TABLE, [["select", "id"], ...pairs]), { method: "HEAD", headers: headers({ Prefer: "count=exact" }) });
     if (!r.ok) throw new Error(`count: HTTP ${r.status}`);
     const n = Number((r.headers.get("content-range") || "").split("/")[1]);
     return Number.isFinite(n) ? n : null;

@@ -6,7 +6,7 @@ stricter, but never weaker:
 
 * consent rules R1-R8 (DPDP Act s.5, s.6, s.8, s.12; Rules 2025 Rule 3) stay on, keep their legal
   reference, and their severity can only go up; grace periods have a ceiling;
-* retention rules E1, L1-L3, I1 stay on; legal minimums can only grow; the inactivity period can only
+* retention rules E1, L1-L3, I1 (and any other legal minimum in the starting schedule) stay on; legal minimums can only grow; the inactivity period can only
   shrink and the warning before erasure is at least 48 hours (Rule 8(2));
 * breach detectors D1-D7 stay on with their conditions fixed; thresholds can only go down (more
   sensitive) and severity only up; the response clocks have legal ceilings (Rule 7, CERT-In 6 h);
@@ -41,6 +41,17 @@ RETENTION_RULES = {
            "why": "Erase after the inactivity period, warning the customer at least 48 hours before (Rule 8(1)-(2))."},
 }
 RETENTION_FIXED = ("type", "ref", "action")
+LEGAL_MINIMUM = {"keep_min": "default", "why": "Kept because another law requires it (DPDP Act s.8(7))."}
+
+
+def retention_locks(base):
+    """The locked retention rules of this copy: E1, L1-L3 and I1 when present, plus every other
+    legal_minimum rule in the starting schedule (an industry template's legal holds, e.g. medical records)."""
+    locks = {rid: lim for rid, lim in RETENTION_RULES.items()}
+    for r in (base or {}).get("rules") or []:
+        if isinstance(r, dict) and r.get("type") == "legal_minimum" and r.get("id") not in locks:
+            locks[r["id"]] = LEGAL_MINIMUM
+    return locks
 
 DETECTOR_FIXED = ("source", "match", "measure", "sum_field", "group_by", "window", "category", "name", "why", "ref")
 
@@ -106,7 +117,7 @@ def _check_policy(doc, base, out):
 def _check_retention(doc, base, out):
     rules = doc.get("rules") if isinstance(doc.get("rules"), list) else []
     have, want = _by_id(rules), _by_id(base.get("rules"))
-    for rid, lim in RETENTION_RULES.items():
+    for rid, lim in retention_locks(base).items():
         b = want.get(rid)
         if not b:
             continue
@@ -230,7 +241,7 @@ def describe(bases):
                             **({"keep_min": rr[rid]["keep"] if lim["keep_min"] == "default" else lim["keep_min"]} if lim.get("keep_min") else {}),
                             **({"keep_max": rr[rid]["keep"] if lim["keep_max"] == "default" else lim["keep_max"]} if lim.get("keep_max") else {}),
                             **({"notice_min": lim["notice_min"]} if lim.get("notice_min") else {})}
-                      for rid, lim in RETENTION_RULES.items() if rid in rr},
+                      for rid, lim in retention_locks(ret).items() if rid in rr},
         "breach": {
             "detectors": {d["id"]: {"ref": d.get("ref"), "severity_min": d["severity"], "threshold_max": d["threshold"], "auto_open": bool(d.get("auto_open"))}
                           for d in br.get("detectors", [])},

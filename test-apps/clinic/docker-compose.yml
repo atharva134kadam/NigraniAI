@@ -1,0 +1,26 @@
+
+services:
+  postgres:
+    image: postgres:16
+    ports:
+      - "127.0.0.1:54320:5432"   # this computer only
+    environment:
+      POSTGRES_USER: nigrani_admin
+      POSTGRES_PASSWORD: admin_secret
+      POSTGRES_DB: clinic
+    volumes:
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./readonly_role.sql:/docker-entrypoint-initdb.d/02-readonly.sql
+
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1:33061:3306"   # this computer only
+    environment:
+      MYSQL_ROOT_PASSWORD: root_secret
+      MYSQL_USER: nigrani_admin
+      MYSQL_PASSWORD: admin_secret
+      MYSQL_DATABASE: clinic
+    volumes:
+      - ./schema.mysql.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./readonly_role.mysql.sql:/docker-entrypoint-initdb.d/02-readonly.sql

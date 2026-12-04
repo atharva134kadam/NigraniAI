@@ -6,6 +6,19 @@ const DASH_URL = (CFG.DASHBOARD_URL || "").replace(/\/$/, "");
 const DASH_KEY = CFG.DASHBOARD_ANON_KEY || "";
 const DB_SCHEMA = CFG.DB_SCHEMA || "guardrail";
 
+// Where application logs (activity_logs) are read from. The service says so in /api/health: "supabase" (the
+// pages query Supabase directly) or "clickhouse" (the same queries go to the service, which answers from
+// ClickHouse: consent_service/log_store.py). Every other table is always read from Supabase.
+const LogStore = (() => {
+  const base = (CFG.CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
+  let mode = null;
+  const which = () => mode || (mode = fetch(`${base}/api/health`).then((r) => r.json()).then((j) => j.log_store || "supabase").catch(() => { mode = null; return "supabase"; }));
+  async function url(table) {
+    return table === "activity_logs" && (await which()) === "clickhouse" ? new URL(`${base}/api/logs/activity_logs`) : new URL(`${DASH_URL}/rest/v1/${table}`);
+  }
+  return { url, which };
+})();
+
 // Data requests carry the signed-in user's JWT; the "signed-in read" RLS
 // policies on guardrail decide what it can see (anon key alone sees nothing).
 let session = null, currentView = "dashboard", firstShow = true;

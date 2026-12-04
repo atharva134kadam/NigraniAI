@@ -1,0 +1,28 @@
+{
+  "config_version": 1,
+  "id": "healthcare",
+  "name": "Healthcare",
+  "description": "Clinic or hospital: patients, appointments, prescriptions, lab results and billing. Health data is sensitive: keep access narrow.",
+  "principal_label": { "singular": "Patient", "plural": "Patients" },
+  "purposes": [
+    { "id": "registration", "name": "Registration", "description": "Patient profile and sign-in", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["identity", "contact"] },
+    { "id": "treatment", "name": "Treatment", "description": "Appointments, consultations, prescriptions and lab results", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["health", "identity"] },
+    { "id": "billing", "name": "Billing", "description": "Invoices and payments for treatment", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["financial", "identity"] },
+    { "id": "reminders", "name": "Appointment reminders", "description": "SMS or e-mail reminders, only with an opt-in", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact"] }
+  ],
+  "table_hints": [
+    { "pattern": "appointments?$|visits?$|consultations?$", "purpose": "treatment", "on_erasure": "keep", "hold": "M1" },
+    { "pattern": "prescriptions?$", "purpose": "treatment", "on_erasure": "keep", "hold": "M1" },
+    { "pattern": "lab_results?$|reports?$", "purpose": "treatment", "on_erasure": "keep", "hold": "M1" },
+    { "pattern": "invoices?$|payments?$|bills?$", "purpose": "billing", "on_erasure": "keep", "hold": "L1" },
+    { "pattern": "logins?$|sessions?$|refresh_tokens?$", "purpose": "registration", "on_erasure": "delete" }
+  ],
+  "retention": [
+    { "id": "E1", "name": "Erase data after an erasure request", "type": "erasure", "keep": { "n": 30, "unit": "days" }, "legal": true, "ref": "DPDP Act s.12(3)", "basis": "Erase once asked, except records a law requires keeping (medical and tax records below).", "needs_legal_review": false },
+    { "id": "M1", "name": "Medical records", "type": "legal_minimum", "table_pattern": "appointments?$|prescriptions?$|lab_results?$|visits?$|consultations?$", "keep": { "n": 3, "unit": "years" }, "legal": true, "ref": "Indian Medical Council (Professional Conduct, Etiquette and Ethics) Regulations 2002, reg. 1.3.1", "basis": "Medical records of indoor patients are kept for 3 years from the start of treatment. State rules, hospital policy or pending cases may require longer: confirm with a lawyer.", "needs_legal_review": true },
+    { "id": "L1", "name": "Invoices", "type": "legal_minimum", "table_pattern": "invoices?$|payments?$|bills?$", "keep": { "n": 72, "unit": "months" }, "legal": true, "ref": "CGST Act 2017, s.36", "basis": "Accounts are kept for 72 months from the due date of the annual return for the year.", "needs_legal_review": true },
+    { "id": "L3", "name": "Logs of processing", "type": "legal_minimum", "table_pattern": "^activity_logs$", "keep": { "n": 1, "unit": "years" }, "legal": true, "ref": "DPDP Rules 2025, Rule 8(3)", "basis": "Personal data, traffic data and logs of processing are kept for at least one year.", "needs_legal_review": false },
+    { "id": "A1", "name": "Expired sign-in sessions", "type": "age", "table_pattern": "logins?$|sessions?$|refresh_tokens?$", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "basis": "A session has no use once it expires.", "needs_legal_review": false }
+  ],
+  "extra_detectors": []
+}

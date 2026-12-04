@@ -1,0 +1,31 @@
+{
+  "config_version": 1,
+  "id": "ecommerce",
+  "name": "E-commerce",
+  "description": "Online shop: customer accounts, orders, delivery addresses, payments, reviews and marketing.",
+  "principal_label": { "singular": "Customer", "plural": "Customers" },
+  "purposes": [
+    { "id": "account", "name": "Account", "description": "Sign-in, profile, wishlist and reviews", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["identity", "contact", "customer content"] },
+    { "id": "order_fulfilment", "name": "Order fulfilment", "description": "Placing and tracking orders, order updates", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["transaction", "contact"] },
+    { "id": "delivery", "name": "Delivery", "description": "Saved delivery addresses and recipients", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["address", "contact"] },
+    { "id": "payment", "name": "Payment", "description": "Taking payments and refunds", "legal_basis": "consent", "consent_type": "notice", "data_categories": ["financial"] },
+    { "id": "marketing", "name": "Marketing", "description": "Offers and newsletters, only with an opt-in", "legal_basis": "consent", "consent_type": "opt_in", "data_categories": ["contact"] }
+  ],
+  "table_hints": [
+    { "pattern": "(^|_)orders?$|order_items", "purpose": "order_fulfilment", "on_erasure": "keep", "hold": "L1" },
+    { "pattern": "payments?$|refunds?$", "purpose": "payment", "on_erasure": "keep", "hold": "L2" },
+    { "pattern": "address", "purpose": "delivery", "on_erasure": "delete" },
+    { "pattern": "wishlist|cart", "purpose": "account", "on_erasure": "delete" },
+    { "pattern": "reviews?$", "purpose": "account", "on_erasure": "report" },
+    { "pattern": "newsletter|subscri", "purpose": "marketing", "on_erasure": "delete" }
+  ],
+  "retention": [
+    { "id": "E1", "name": "Erase data after an erasure request", "type": "erasure", "keep": { "n": 30, "unit": "days" }, "legal": true, "ref": "DPDP Act s.12(3)", "basis": "Erase once asked, unless a law requires keeping it; the baseline allows at most 30 days.", "needs_legal_review": false },
+    { "id": "L1", "name": "Orders and invoices", "type": "legal_minimum", "table_pattern": "(^|_)orders?$|invoices?$", "keep": { "n": 72, "unit": "months" }, "legal": true, "ref": "CGST Act 2017, s.36", "basis": "Accounts are kept for 72 months from the due date of the annual return for the year, so roughly 7 to 8 years after an order.", "needs_legal_review": true },
+    { "id": "L2", "name": "Payments", "type": "legal_minimum", "table_pattern": "payments?$|refunds?$", "keep": { "n": 72, "unit": "months" }, "legal": true, "ref": "CGST Act 2017, s.36", "basis": "Tax and reconciliation records, kept on the same basis as orders.", "needs_legal_review": true },
+    { "id": "L3", "name": "Logs of processing", "type": "legal_minimum", "table_pattern": "^activity_logs$", "keep": { "n": 1, "unit": "years" }, "legal": true, "ref": "DPDP Rules 2025, Rule 8(3)", "basis": "Personal data, traffic data and logs of processing are kept for at least one year.", "needs_legal_review": false },
+    { "id": "A1", "name": "Expired session tokens", "type": "age", "table_pattern": "refresh_tokens?$|sessions?$", "keep": { "n": 1, "unit": "days" }, "action": "delete", "legal": false, "basis": "A session token has no use once it expires.", "needs_legal_review": false },
+    { "id": "I1", "name": "Inactive accounts", "type": "inactivity", "keep": { "n": 3, "unit": "years" }, "notice_hours": 48, "legal": true, "ref": "DPDP Rules 2025, Rule 8 and Third Schedule", "basis": "Erase after 3 years without activity, warning 48 hours before. Required for e-commerce platforms with 2 crore or more registered users in India; a good default for smaller ones.", "needs_legal_review": true }
+  ],
+  "extra_detectors": []
+}

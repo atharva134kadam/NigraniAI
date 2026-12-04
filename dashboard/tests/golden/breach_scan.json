@@ -1,0 +1,58 @@
+{
+ "incidents": [],
+ "results": {
+  "D1": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  },
+  "D2": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  },
+  "D3": {
+   "scanned": 1,
+   "signals": [
+    {
+     "detector": "D3",
+     "events": 1,
+     "group": "discovery-server",
+     "id": "5abc3c65b3fc",
+     "peak": 1,
+     "sample_ids": [
+      "ff495cb5c7d74dda43e677872e95c7a62a0722aa"
+     ],
+     "services": [
+      "discovery-server"
+     ],
+     "source": "activity_logs",
+     "total": 1
+    }
+   ],
+   "truncated": false
+  },
+  "D4": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  },
+  "D5": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  },
+  "D6": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  },
+  "D7": {
+   "scanned": 0,
+   "signals": [],
+   "truncated": false
+  }
+ },
+ "triage": {},
+ "version": 3
+}

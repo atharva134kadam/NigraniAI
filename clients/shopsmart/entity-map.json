@@ -1,0 +1,29 @@
+{
+  "config_version": 1,
+  "principal": {
+    "table": "customers", "id": "id",
+    "name": "name", "email": "email", "phone": "phone",
+    "created_at": "created_at",
+    "auth_link": { "column": "auth_user_id", "table": "auth_users", "id": "id", "created_at": "created_at" }
+  },
+  "erasure": {
+    "requested_at": "deletion_requested_at",
+    "erased_at": "erased_at",
+    "anonymised_name": "erased customer",
+    "marketing_column": "marketing_consent(optional)"
+  },
+  "linked": [
+    { "table": "customer_addresses", "via": "customer_id", "label": "Addresses", "on_erasure": "delete" },
+    { "table": "customer_wishlist",  "via": "customer_id", "label": "Wishlist",  "on_erasure": "delete" },
+    { "table": "product_reviews",    "via": "customer_id", "label": "Reviews",   "on_erasure": "report" },
+    { "table": "customer_orders",    "via": "customer_id", "label": "Orders",    "on_erasure": "keep", "hold": "L1" }
+  ],
+  "sessions": {
+    "table": "auth_refresh_tokens", "via_auth": "user_id",
+    "revoked": "revoked", "expires_at": "expires_at", "created_at": "created_at"
+  },
+  "activity_signals": [
+    { "table": "auth_refresh_tokens", "via_auth": "user_id",    "time": "created_at", "label": "Sign-in" },
+    { "table": "customer_orders",     "via": "customer_id",     "time": "created_at", "label": "Order" }
+  ]
+}

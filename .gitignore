@@ -11,3 +11,4 @@ dashboard/deploy/target.env
 website/dist/
 .vercel
 .vscode/
+test-apps/clinic/seed_data.sql

@@ -23,7 +23,7 @@ Read-only bridge to the ShopSmart shop database plus a versioned policy store.
   from the provider's catalogue (provider.json); invoices with GST are issued when a billing cycle
   closes and paid with Razorpay (data/billing.json).
 
-This copy is built for one client (CLIENT_NAME in .env) and handed over to them.
+This copy is built for one client (its client folder, NIGRANI_CLIENT_DIR) and handed over to them.
 
 Run the service:        python3 consent_service/server.py      (http://localhost:8091)
 Provider commands:      python3 consent_service/server.py help
@@ -62,19 +62,19 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
+import client_config
 import dpdp_baseline
+import log_store
+import setup_api
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 HISTORY = DATA / "history"
 POLICY_FILE = DATA / "policy.json"
-DEFAULT_POLICY = ROOT / "default_policy.json"
 RETENTION_FILE = DATA / "retention.json"
 RETENTION_HISTORY = DATA / "retention_history"
-DEFAULT_RETENTION = ROOT / "default_retention.json"
 BREACH_FILE = DATA / "breach.json"
 BREACH_HISTORY = DATA / "breach_history"
-DEFAULT_BREACH = ROOT / "default_breach.json"
 INCIDENTS_FILE = DATA / "incidents.json"
 
 
@@ -114,10 +114,29 @@ def now_iso():
 
 
 # ---------------------------------------------------------------- the client this copy is built for
-# One copy of this system is built for and handed over to one client company. Its name appears in
-# the dashboard, notices, invoices and the AI's instructions; its data sources are the .env settings.
-CLIENT_NAME = (os.getenv("CLIENT_NAME") or "ShopSmart").strip()
-CLIENT_ID = (os.getenv("CLIENT_ID") or re.sub(r"[^a-z0-9]+", "-", CLIENT_NAME.lower()).strip("-") or "client").strip()
+# One copy of this system is built for and handed over to one client company. Who it is (name, industry,
+# what its users are called) and where its data is come from its client folder (NIGRANI_CLIENT_DIR,
+# see client_config.py); secrets stay in .env. CLIENT_NAME / CLIENT_ID in .env still work, but the
+# client folder wins.
+try:
+    CLIENT_CFG = client_config.load_client()
+except client_config.ConfigError as _e:
+    sys.exit(f"[consent] cannot start: {_e}")
+CLIENT = CLIENT_CFG["client"]
+ENTITY_MAP = CLIENT_CFG["entity_map"]
+CLIENT_NAME = CLIENT["name"]
+CLIENT_ID = CLIENT["client_id"]
+# Starting rule sets (and the DPDP floor, see baseline_of): the client folder's own copy, else its template's.
+_starting = {n: client_config.starting_file(CLIENT_CFG, f"default_{n}.json") for n in ("policy", "retention", "breach", "datamap")}
+_missing = [n for n, f in _starting.items() if f is None]
+if _missing:
+    sys.exit(f"[consent] cannot start: no starting {', '.join(_missing)} rules: expected default_<name>.json in "
+             f"{CLIENT_CFG['dir']} or {client_config.templates_dir(CLIENT_CFG) / CLIENT['template']}")
+DEFAULT_POLICY, DEFAULT_RETENTION, DEFAULT_BREACH, DEFAULT_DATAMAP = (_starting[n] for n in ("policy", "retention", "breach", "datamap"))
+for _k, _v in (("CLIENT_NAME", CLIENT_NAME), ("CLIENT_ID", CLIENT_ID)):
+    if os.getenv(_k) and os.getenv(_k).strip() != _v:
+        print(f"[consent] warning: {_k}={os.getenv(_k).strip()!r} in .env differs from client.json ({_v!r}); "
+              f"using client.json ({CLIENT_CFG['dir']})", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- Supabase (read-only)
@@ -254,6 +273,38 @@ def _ts(v):
 ERASED_EMAIL = re.compile(r"erased|deleted|anonym|redacted|\.invalid$", re.I)
 
 
+def _key(label):
+    """A display label as a reply key: "Active sessions" -> "active_sessions"."""
+    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+
+
+def erasure_labels():
+    """{key: label} for every check and "remaining" count in /api/retention/erasure, from the entity map,
+    so the dashboard can show any client's keys without knowing them."""
+    em = ENTITY_MAP
+    p, e = em["principal"], em["erasure"]
+    labels = {}
+    if p.get("name") and e.get("anonymised_name"):
+        labels["profile_anonymised"] = "Profile anonymised"
+    if p.get("email"):
+        labels["email_replaced"] = "Email replaced"
+    if p.get("phone"):
+        labels["phone_removed"] = "Phone removed"
+    if e.get("marketing_column"):
+        labels["marketing_off"] = "Marketing off"
+    for ln in em["linked"]:
+        if ln["on_erasure"] == "delete":
+            labels[f"{_key(ln['label'])}_deleted"] = f"{ln['label']} deleted"
+    if em.get("sessions"):
+        labels["sessions_revoked"] = "Sessions revoked"
+    for ln in em["linked"]:
+        if ln["on_erasure"] != "keep":
+            labels[_key(ln["label"])] = ln["label"]
+    if em.get("sessions"):
+        labels["active_sessions"] = "Active sessions"
+    return labels
+
+
 def erasure_status(delay_seconds, marketing_column):
     """Erasure requests with a per-customer checklist, computed here so the
     browser gets only true/false answers, never the personal data itself."""
@@ -263,7 +314,7 @@ def erasure_status(delay_seconds, marketing_column):
         marketing_column = ""
     reqs = _all("customers", "*", [("or", "(deletion_requested_at.not.is.null,erased_at.not.is.null)")])
     if not reqs:
-        return {"requests": [], "checked_at": now.isoformat(timespec="seconds")}
+        return {"requests": [], "labels": erasure_labels(), "checked_at": now.isoformat(timespec="seconds")}
     ids = ",".join(str(r["id"]) for r in reqs)
     count_by = lambda rows, key: {str(k): sum(1 for r in rows if str(r.get(key)) == str(k)) for k in {r.get(key) for r in rows}}
     addresses = count_by(_all("customer_addresses", "customer_id", [("customer_id", f"in.({ids})")]), "customer_id")
@@ -302,7 +353,8 @@ def erasure_status(delay_seconds, marketing_column):
             status = "overdue" if due and now > due else "pending"
         out.append({"id": cid, "requested_at": r.get("deletion_requested_at"), "erased_at": r.get("erased_at"),
                     "due_at": due.isoformat() if due else None, "status": status, "checks": checks, "remaining": remaining})
-    return {"requests": sorted(out, key=lambda x: str(x["requested_at"]), reverse=True), "checked_at": now.isoformat(timespec="seconds")}
+    return {"requests": sorted(out, key=lambda x: str(x["requested_at"]), reverse=True), "labels": erasure_labels(),
+            "checked_at": now.isoformat(timespec="seconds")}
 
 
 def inactivity_status(after_days, notice_hours, limit=200):
@@ -497,9 +549,9 @@ def validate_breach(doc):
 
 STORES = {
     "policy": {"file": "policy.json", "history": "history", "default": DEFAULT_POLICY, "validate": validate_policy,
-               "note": "Initial policy from the ShopSmart Customer Data Inventory"},
+               "note": "Initial policy"},
     "retention": {"file": "retention.json", "history": "retention_history", "default": DEFAULT_RETENTION, "validate": validate_retention,
-                  "note": "Initial retention schedule from the ShopSmart Customer Data Inventory"},
+                  "note": "Initial retention schedule"},
     "breach": {"file": "breach.json", "history": "breach_history", "default": DEFAULT_BREACH, "validate": validate_breach,
                "note": "Initial breach detectors and response clocks (DPDP Rules 2025, Rule 7)"},
 }
@@ -517,7 +569,8 @@ def read_doc(kind):
     if not f.exists():
         h.mkdir(parents=True, exist_ok=True)
         doc = json.loads(st["default"].read_text(encoding="utf-8"))
-        doc.update(version=1, updated_at=now_iso(), updated_by="system (default)", change_note=st["note"])
+        note = f"{st['note']} from {doc['source']}" if doc.get("source") and "(" not in st["note"] else st["note"]
+        doc.update(version=1, updated_at=now_iso(), updated_by="system (default)", change_note=note)
         write_tracked(f, json.dumps(doc, indent=2))
         write_tracked(h / "v1.json", json.dumps(doc, indent=2))
     return json.loads(f.read_text(encoding="utf-8"))
@@ -609,7 +662,11 @@ def lookup_customers(q):
 
 # ---------------------------------------------------------------- breach detection (NigraniAI logs, caller's token)
 def gr_get(table, params, token):
-    """Read NigraniAI with the signed-in user's own JWT, so its RLS policies apply."""
+    """Read NigraniAI with the signed-in user's own JWT, so its RLS policies apply.
+    With LOG_STORE=clickhouse, activity_logs comes from ClickHouse instead (log_store.py); callers have
+    already passed the route's access check."""
+    if table == "activity_logs" and log_store.enabled():
+        return log_store.select(list(params), CLIENT_ID)[0]
     url = f"{AUTH_URL}/rest/v1/{urllib.parse.quote(table)}?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"apikey": AUTH_ANON, "Authorization": f"Bearer {token}", "Accept-Profile": GR_SCHEMA})
     for attempt in range(3):
@@ -1834,6 +1891,9 @@ SERVICES = {
         "VerifyIntegrity": ("Read", "See the evidence ledger, verify that records weren't altered, and check an evidence pack", "server"),
         "ExportEvidence": ("Use", "Export an evidence pack for an auditor or the Data Protection Board", "server")}),
     "system": ("System status", {"ReadStatus": ("Read", "See service, database and AI status", "server")}),
+    "setup": ("Setup", {
+        "Read": ("Read", "See the setup wizard, its draft and the industry templates (root user only)", "server"),
+        "Write": ("Write", "Test a database connection, discover tables, save the draft and activate a client (root user only)", "server")}),
 }
 ALL_ACTIONS = [f"{s}:{a}" for s, (_, acts) in SERVICES.items() for a in acts]
 COND_KEYS = {"dpdp:CurrentTime": "date", "dpdp:IstHour": "number", "dpdp:IstWeekday": "string"}
@@ -1948,6 +2008,8 @@ def decide(email, action, at=None, iam=None, extra_docs=None):
     email = (email or "").lower()
     if email == ROOT_EMAIL:
         return "allow", "root user", None, "root"
+    if action.startswith("setup:"):           # onboarding a client: the root user only, whatever policies say
+        return "deny", "root user only", None, "setup"
     at = at or datetime.now(timezone.utc)
     iam = iam or read_iam()
     docs = [(iam["policies"][pid]["name"], iam["policies"][pid]["document"], via) for pid, via in policies_for(email, iam)]
@@ -2289,6 +2351,7 @@ def system_status():
     return {"client": {"name": CLIENT_NAME, "id": CLIENT_ID},
             "service": {"started_at": _started_at, "uptime_s": int(time.time() - _started_epoch), "port": PORT, "allowed_origins": sorted(ORIGINS)},
             "guardrail": {"url": AUTH_URL, "schema": GR_SCHEMA, "user_admin": bool(GR_SERVICE_KEY)},
+            "log_store": log_store.status(),
             "shop": {"url": SHOP_URL, "configured": bool(SHOP_URL and SHOP_KEY), "tables": len(_schema_cache["value"] or {}) or None},
             "ai": {"configured": bool(AI_KEY), "provider": "Groq" if "groq" in AI_BASE else "xAI", "model": ai_model() if AI_KEY else None, "context_chars": AI_CTX_CHARS},
             "stores": stores, "incidents": len(reg["incidents"]), "triaged_signals": len(reg["triage"]),
@@ -3129,7 +3192,6 @@ threading.Thread(target=_integrity_daily, daemon=True).start()
 # processors without a contract. Reads only: shop schema and row counts (service key), log rows (the
 # user's own token). No values are read or stored, only names and counts.
 DATAMAP_FILE = DATA / "datamap.json"
-DEFAULT_DATAMAP = ROOT / "default_datamap.json"
 DATAMAP_WINDOW_DAYS = 30
 DATAMAP_ROW_CAP = 100000
 _datamap_lock = threading.Lock()
@@ -4615,7 +4677,7 @@ STORE_ACTIONS = {"policy": ("consent:ReadFindings", "consent:EditPolicy", "conse
                  "retention-policy": ("retention:ReadSchedule", "retention:EditSchedule", "retention:RestoreScheduleVersion"),
                  "breach-policy": ("breach:ReadSignals", "breach:EditDetectors", "breach:RestoreDetectorsVersion")}
 ROUTE_ACTIONS = [
-    ("GET", r"/api/(me|audit|ai/status|iam/catalog|dpdp-baseline)", None),
+    ("GET", r"/api/(me|audit|ai/status|iam/catalog|dpdp-baseline|client)", None),
     ("GET", r"/api/iam", ("iam:ListUsers", "iam:ListPolicies")),
     ("POST", r"/api/iam/validate", ("iam:ListPolicies", "iam:ManagePolicies")),
     ("POST", r"/api/iam/simulate", "iam:SimulatePolicy"),
@@ -4638,6 +4700,7 @@ ROUTE_ACTIONS = [
     ("GET", r"/api/evidence", ("readiness:VerifyIntegrity", "readiness:Read")),
     ("GET", r"/api/datamap", ("datamap:Read", "readiness:Read")),
     ("GET", r"/api/pii", ("datamap:Read", "telemetry:ReadLogs", "readiness:Read")),
+    ("GET|HEAD", r"/api/logs/activity_logs", ("telemetry:ReadLogs", "dashboard:View", "breach:ReadSignals")),
     ("POST", r"/api/pii/scan", "datamap:Scan"),
     ("POST", r"/api/pii/logs", ("telemetry:ReadLogs", "datamap:Read")),
     ("PUT", r"/api/pii/feedback", "datamap:Edit"),
@@ -4661,6 +4724,9 @@ ROUTE_ACTIONS = [
     ("POST", r"/api/breach/signals/\w+/\w+", "breach:TriageSignal"),
     ("POST", r"/api/incidents", "breach:CreateIncident"),
     ("PUT", r"/api/incidents/BR-[\w-]+", "breach:UpdateIncident"),
+    ("GET", r"/api/setup/(state|templates|log-status)", "setup:Read"),
+    ("POST", r"/api/setup/(test-db|discover|activate)", "setup:Write"),
+    ("PUT", r"/api/setup/draft", "setup:Write"),
 ]
 
 
@@ -4680,6 +4746,106 @@ IAM_POLICY_ROUTE = re.compile(r"/api/iam/policies/(pol-\d+)(?:/restore/(\d+))?")
 IAM_GROUP_ROUTE = re.compile(r"/api/iam/groups/(grp-\d+)")
 
 
+# ---------------------------------------------------------------- setup wizard (see setup_api.py)
+SETUP_DIR = DATA / "setup"
+_setup_lock = threading.Lock()
+
+
+def _setup_json(name):
+    f = SETUP_DIR / name
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def setup_templates():
+    return client_config.load_templates(client_config.templates_dir(CLIENT_CFG))
+
+
+def setup_core():
+    """Rule parts every client starts with (consent rules R1-R8, detectors D1-D7, clocks, anomaly):
+    templates/_core/ when it exists, else the e-commerce template's starting files."""
+    root = client_config.templates_dir(CLIENT_CFG)
+    d = root / "_core" if (root / "_core" / "default_policy.json").exists() else root / "ecommerce"
+    return {k: json.loads((d / f"default_{k}.json").read_text(encoding="utf-8")) for k in ("policy", "breach", "datamap")}
+
+
+def setup_state():
+    d = _setup_json("draft.json")
+    if not d:
+        return {"step": 0, "client": {}, "entity_map": {}, "consent": {}, "policy": {}, "retention": {}, "log_mapping": {}, "done": False}
+    return {**{k: v for k, v in d.items() if k != "activated"}, "done": bool(d.get("activated"))}
+
+
+def setup_check(draft):
+    """(problems, baseline issues, rule sets) for a draft."""
+    tpls = setup_templates()
+    tpl = next((t for t in tpls if t["id"] == draft["client"]["template"]), None)
+    discovered = _setup_json("discover.json")
+    problems = setup_api.check_draft(draft, tpls, discovered)
+    if not tpl or problems:
+        return problems or ["choose an industry template"], [], None
+    core = setup_core()
+    sets = setup_api.build_rule_sets(draft, tpl, discovered, core)
+    floor = setup_api.build_rule_sets({**draft, "policy": {}, "retention": {}}, tpl, discovered, core)
+    for kind, check in (("policy", validate_policy), ("retention", validate_retention), ("breach", validate_breach)):
+        try:
+            check(sets[kind])
+        except ValueError as e:
+            problems.append(f"{kind}: {e}")
+    return problems, setup_api.baseline_problems(sets, floor), sets
+
+
+def setup_save_draft(body, user):
+    draft = setup_api.normalise_draft(body)
+    problems, issues, _ = setup_check(draft)
+    with _setup_lock:
+        SETUP_DIR.mkdir(parents=True, exist_ok=True)
+        old = _setup_json("draft.json") or {}
+        if old.get("activated"):
+            draft["activated"] = old["activated"]
+        write_tracked(SETUP_DIR / "draft.json", json.dumps({**draft, "saved_at": now_iso(), "saved_by": user}, indent=1))
+    audit(user, "setup.draft", f"step {draft['step']}, {draft['client']['name'] or 'unnamed'}")
+    return {"saved": True, "baseline": {"ok": not issues, "issues": issues}, "problems": problems}
+
+
+def setup_activate(user):
+    with _setup_lock:
+        d = _setup_json("draft.json")
+        if not d:
+            raise setup_api.SetupError("save the wizard's draft first")
+        if d.get("activated"):
+            raise setup_api.SetupError(f"already activated as clients/{Path(d['activated']['client_dir']).name}")
+        draft = setup_api.normalise_draft(d)
+        problems, issues, sets = setup_check(draft)
+        if problems or issues:
+            raise setup_api.SetupError("not activated: " + "; ".join((problems + issues)[:8]))
+        target = setup_api.write_client(Path(CLIENT_CFG["dir"]).parent, draft, sets)
+        d["activated"] = {"at": now_iso(), "by": user, "client_dir": str(target)}
+        write_tracked(SETUP_DIR / "draft.json", json.dumps(d, indent=1))
+    audit(user, "setup.activate", f"wrote {target.name}")
+    rel = os.path.relpath(target, ROOT.parent)
+    return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1,
+            "env_lines": setup_api.env_lines(draft, target, ROOT.parent),
+            "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start "
+                    "its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."}
+
+
+def log_status(token):
+    """Proof that logs are arriving: the newest line and the count over the last 24 hours."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    if log_store.enabled():
+        last = log_store.select([("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], CLIENT_ID)[0]
+        n = log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")], CLIENT_ID, count=True)[1]
+    else:
+        last = gr_get("activity_logs", [("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], token)
+        url = f"{AUTH_URL}/rest/v1/activity_logs?" + urllib.parse.urlencode([("select", "id"), ("logged_at", f"gte.{since}")])
+        req = urllib.request.Request(url, method="HEAD", headers={"apikey": AUTH_ANON, "Authorization": f"Bearer {token}",
+                                                                 "Accept-Profile": GR_SCHEMA, "Prefer": "count=exact"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            n = int((r.headers.get("Content-Range") or "*/0").rsplit("/", 1)[-1] or 0)
+    return {"source": CLIENT["logs"]["source"], "store": log_store.settings()["store"],
+            "last_line_at": last[0]["logged_at"] if last else None, "lines_24h": n}
+
+
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "ConsentService/1.0"
@@ -4692,8 +4858,9 @@ class Handler(BaseHTTPRequestHandler):
         if origin in ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
-            self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, apikey, Prefer, Accept-Profile")
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Expose-Headers", "Content-Range")
 
     def send(self, code, body):
         data = json.dumps(body).encode()
@@ -4715,6 +4882,30 @@ class Handler(BaseHTTPRequestHandler):
         if n > limit:
             raise ValueError("request too large")
         return json.loads(self.rfile.read(n) or b"{}")
+
+    def setup_route(self, method, p):
+        """/api/setup/* (root user only: see decide())."""
+        user = self.guard()
+        if not user:
+            return
+        try:
+            if method == "GET" and p == "/api/setup/state":
+                return self.send(200, setup_state())
+            if method == "GET" and p == "/api/setup/templates":
+                return self.send(200, setup_templates())
+            if method == "GET" and p == "/api/setup/log-status":
+                return self.send(200, log_status(self.token()))
+            if method == "POST" and p == "/api/setup/test-db":
+                return self.send(200, setup_api.test_db(self.body()))
+            if method == "POST" and p == "/api/setup/discover":
+                return self.send(200, setup_api.discover(self.body(), DATA))
+            if method == "PUT" and p == "/api/setup/draft":
+                return self.send(200, setup_save_draft(self.body(), user))
+            if method == "POST" and p == "/api/setup/activate":
+                return self.send(200, setup_activate(user))
+            return self.send(404, {"error": "no such setup route"})
+        except (setup_api.SetupError, client_config.ConfigError, json.JSONDecodeError) as e:
+            return self.send(400, {"error": str(e)})
 
     def guard(self, *_):
         """Authenticate, then authorise the route's action (see ROUTE_ACTIONS): deny unless allowed."""
@@ -4746,12 +4937,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path)
         if path.path == "/api/health":
-            return self.send(200, {"ok": True, "shop_configured": bool(SHOP_URL and SHOP_KEY)})
+            return self.send(200, {"ok": True, "shop_configured": bool(SHOP_URL and SHOP_KEY), "log_store": log_store.settings()["store"]})
         if path.path == "/api/billing":
             return self.billing("GET", path.path)
+        if path.path.startswith("/api/setup/"):
+            return self.setup_route("GET", path.path)
         user = self.guard()
         if not user:
             return
+        if path.path == "/api/logs/activity_logs":
+            return self.logs(path.query)
         try:
             if path.path == "/api/readiness":
                 return self.send(200, {"history": read_readiness()[-20:]})
@@ -4763,6 +4958,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, datamap_view())
             if path.path == "/api/pii":
                 return self.send(200, pii_view())
+            if path.path == "/api/client":
+                return self.send(200, client_config.public_profile(CLIENT_CFG))
             if path.path == "/api/me":
                 eff = effective(user)
                 return self.send(200, {"email": user, "root": user == ROOT_EMAIL, "allowed": [a for a, d in eff.items() if d == "allow"],
@@ -4864,8 +5061,50 @@ class Handler(BaseHTTPRequestHandler):
     def token(self):
         return (self.headers.get("Authorization") or "")[7:]
 
+    def do_HEAD(self):
+        """Only for counting logs (Prefer: count=exact), as Log Telemetry does against Supabase."""
+        path = urllib.parse.urlparse(self.path)
+        if path.path != "/api/logs/activity_logs":
+            self.send_response(404)
+            self.cors()
+            self.end_headers()
+            return
+        if self.guard():
+            self.logs(path.query, head=True)
+
+    def logs(self, query, head=False):
+        """activity_logs in PostgREST syntax, answered from ClickHouse (log_store.py). Only with LOG_STORE=clickhouse:
+        otherwise the pages read Supabase directly and this route is not used."""
+        if not log_store.enabled():
+            return self.send(409, {"error": "Logs are read from Supabase (LOG_STORE is not clickhouse)."})
+        pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+        if head:
+            pairs.append(("limit", "0"))           # only the count is wanted
+        want_count = "count=exact" in (self.headers.get("Prefer") or "")
+        try:
+            rows, total = log_store.select(pairs, CLIENT_ID, count=want_count or head)
+        except log_store.QueryError as e:
+            return self.send(400, {"message": str(e)})
+        except Exception as e:
+            sys.stderr.write(f"[consent] log store read failed: {e}\n")
+            return self.send(502, {"message": "The log store (ClickHouse) is not answering."})
+        offset = int(dict(pairs).get("offset") or 0)
+        data = b"" if head else json.dumps(rows, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.cors()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        if want_count or head:
+            self.send_header("Content-Range", log_store.content_range(rows, total, offset))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
     def do_PUT(self):
         p = urllib.parse.urlparse(self.path).path
+        if p.startswith("/api/setup/"):
+            return self.setup_route("PUT", p)
         if p.startswith("/api/iam/"):
             return self.iam_write("PUT", p)
         if p.startswith("/api/billing/"):
@@ -4943,6 +5182,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": str(e)})
         if p.startswith("/api/billing/"):
             return self.billing("POST", p)
+        if p.startswith("/api/setup/"):
+            return self.setup_route("POST", p)
         if p in ("/api/pii/scan", "/api/pii/logs"):
             user = self.guard()
             if not user:

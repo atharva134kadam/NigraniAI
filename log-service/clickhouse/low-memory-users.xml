@@ -1,0 +1,13 @@
+<!-- Query settings for a laptop or a small server (ClickHouse capped at 1 GB): fewer threads and no parallel
+     parsing/formatting, which otherwise need several hundred MB on wide rows. Remove on a large server. -->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>2</max_threads>
+            <max_block_size>8192</max_block_size>
+            <input_format_parallel_parsing>0</input_format_parallel_parsing>
+            <output_format_parallel_formatting>0</output_format_parallel_formatting>
+            <max_memory_usage>536870912</max_memory_usage>
+        </default>
+    </profiles>
+</clickhouse>

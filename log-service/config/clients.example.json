@@ -1,0 +1,11 @@
+{
+  "_about": "Copy to config/clients.json (git-ignored). Make each key with: java -jar target/log-service.jar keygen <client_id>. Only the key's SHA-256 goes here; the key itself goes to the client.",
+  "clients": [
+    {
+      "client_id": "shopsmart",
+      "key_sha256": "replace-with-the-hash-printed-by-keygen-0000000000000000000000000",
+      "rate_limit_per_sec": 2000,
+      "mapping_file": "mappings/shopsmart.json"
+    }
+  ]
+}

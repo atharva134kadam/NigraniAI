@@ -1,0 +1,160 @@
+{
+ "change_note": "vg",
+ "due_soon_days": 30,
+ "marketing_column": "marketing_consent(optional)",
+ "name": "ShopSmart retention schedule",
+ "rules": [
+  {
+   "basis": "The customer asked for erasure. The demo uses RETENTION_ERASE_AFTER_SECONDS = 120 seconds; set a real period for production. Orders and payments are kept as tax records.",
+   "enabled": true,
+   "id": "E1",
+   "keep": {
+    "n": 100,
+    "unit": "seconds"
+   },
+   "name": "Erase customer data after an erasure request",
+   "ref": "DPDP Act 2023 · s.12(3), s.8(7)",
+   "steps": [
+    "anonymise_profile",
+    "replace_email",
+    "remove_phone",
+    "marketing_off",
+    "delete_addresses",
+    "delete_wishlist",
+    "revoke_sessions"
+   ],
+   "type": "erasure"
+  },
+  {
+   "action": "delete",
+   "basis": "A session token has no use once it expires (sessions last 7 days, REFRESH_TOKEN_DAYS).",
+   "clock_column": "expires_at",
+   "clock_label": "they expire",
+   "enabled": true,
+   "id": "A1",
+   "keep": {
+    "n": 1,
+    "unit": "days"
+   },
+   "name": "Session tokens",
+   "ref": "DPDP Act 2023 · s.8(7)",
+   "source": "shop",
+   "table": "auth_refresh_tokens",
+   "type": "age"
+  },
+  {
+   "action": "review",
+   "basis": "Open item in the data inventory: notifications are kept after erasure and have no retention period yet. Review them at 180 days until the team decides one.",
+   "clock_column": "created_at",
+   "clock_label": "they were created",
+   "enabled": true,
+   "id": "A2",
+   "keep": {
+    "n": 180,
+    "unit": "days"
+   },
+   "name": "Notifications",
+   "ref": "DPDP Act 2023 · s.8(7)",
+   "source": "shop",
+   "table": "notifications",
+   "type": "age"
+  },
+  {
+   "action": "delete",
+   "basis": "Open item in the data inventory: set a deletion schedule for logs in the NigraniAI project. Must stay above the 1-year legal minimum (L3).",
+   "clock_column": "logged_at",
+   "clock_label": "they were logged",
+   "enabled": true,
+   "id": "A3",
+   "keep": {
+    "n": 18,
+    "unit": "months"
+   },
+   "name": "NigraniAI activity logs",
+   "ref": "DPDP Act 2023 · s.8(7)",
+   "source": "guardrail",
+   "table": "activity_logs",
+   "type": "age"
+  },
+  {
+   "basis": "Tax records: the CGST Act requires accounts to be kept for 72 months from the annual-return due date, about 7 to 8 years after the order.",
+   "clock_column": "created_at",
+   "clock_label": "the order",
+   "enabled": true,
+   "id": "L1",
+   "keep": {
+    "n": 8,
+    "unit": "years"
+   },
+   "name": "Orders",
+   "ref": "CGST Act 2017 · s.36 (retention required by law, DPDP Act s.8(7))",
+   "source": "shop",
+   "table": "customer_orders",
+   "type": "legal_minimum"
+  },
+  {
+   "basis": "Tax and reconciliation records, kept on the same basis as orders.",
+   "clock_column": "created_at",
+   "clock_label": "the payment",
+   "enabled": true,
+   "id": "L2",
+   "keep": {
+    "n": 8,
+    "unit": "years"
+   },
+   "name": "Payments",
+   "ref": "CGST Act 2017 · s.36 (retention required by law, DPDP Act s.8(7))",
+   "source": "shop",
+   "table": "payments",
+   "type": "legal_minimum"
+  },
+  {
+   "basis": "Personal data, traffic data and logs of processing must be kept for at least one year.",
+   "clock_column": "logged_at",
+   "clock_label": "they were logged",
+   "enabled": true,
+   "id": "L3",
+   "keep": {
+    "n": 1,
+    "unit": "years"
+   },
+   "name": "NigraniAI activity logs",
+   "ref": "DPDP Rules 2025 · Rule 8(3)",
+   "source": "guardrail",
+   "table": "activity_logs",
+   "type": "legal_minimum"
+  },
+  {
+   "basis": "Erase after 3 years without a sign-in or order, warning the customer 48 hours before. Mandatory for e-commerce platforms with 2 crore+ registered users; applied here as good practice.",
+   "enabled": true,
+   "id": "I1",
+   "keep": {
+    "n": 3,
+    "unit": "years"
+   },
+   "name": "Inactive customer accounts",
+   "notice_hours": 48,
+   "ref": "DPDP Rules 2025 · Rule 8(1)–(2), Third Schedule",
+   "type": "inactivity"
+  },
+  {
+   "action": "review",
+   "basis": "Reviews carry the reviewer's name and comment. Review them 3 years after posting: keep, anonymise or delete.",
+   "clock_column": "created_at",
+   "clock_label": "they were posted",
+   "enabled": true,
+   "id": "A4",
+   "keep": {
+    "n": 3,
+    "unit": "years"
+   },
+   "name": "Product reviews",
+   "ref": "DPDP Act 2023 · s.8(7)",
+   "source": "shop",
+   "table": "product_reviews",
+   "type": "age"
+  }
+ ],
+ "source": "ShopSmart Customer Data Inventory, 15 Oct 2026 (section 11) and DPDP Rules 2025, Rule 8",
+ "version": 5
+}

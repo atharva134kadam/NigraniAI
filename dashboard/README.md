@@ -95,9 +95,8 @@ Page guide shortcuts: [DPDP baseline](#511-dpdp-baseline-fixed-legal-rules) · [
 Copy `.env.example` to `.env` in the project root and fill it in (read by `consent_service/server.py`; never served, never committed). Put comments on their own lines: anything after a value is read as part of it.
 
 ```ini
-# shown in the dashboard, notices, invoices, AI instructions
-CLIENT_NAME=ShopSmart
-CLIENT_ID=shopsmart
+# the client folder: who the client is and where its data is (relative to dashboard/)
+NIGRANI_CLIENT_DIR=../clients/shopsmart
 
 # NigraniAI project: dashboard sign-in and ShopSmart's logs
 SUPABASE_URL=https://<guardrail-ref>.supabase.co
@@ -571,7 +570,7 @@ call runs a full scan.
 Health score: 100 − 15/8/3/1 per critical/high/medium/low gap. It also feeds the Readiness score
 (**Data inventory**) and the AI assistant (Ask AI). Only names and counts are read or stored, never values.
 Results are kept in `data/datamap.json` (declarations, last scan, 30-scan history; chained in the
-evidence ledger); starting declarations come from `default_datamap.json`. Each scan is metered
+evidence ledger); starting declarations come from `default_datamap.json` (the client folder's, else its template's). Each scan is metered
 (`datamap.scans`, not billed) and audited.
 
 ShopSmart's first scan: 9 of 17 tables hold personal data (40 fields), 7 services, 14 personal flows,
@@ -938,17 +937,76 @@ Common errors: 401 not signed in · 403 access denied · 409 stale edit · 429 u
 
 ## 10. Configuration
 
+### The client folder
+
+Who the client is and how its data is laid out live in one folder, `NIGRANI_CLIENT_DIR` (default
+`../clients/shopsmart`), not in the code. `consent_service/client_config.py` reads and checks it at start; a
+wrong file stops the service with a message naming the file and key (for example
+`shopsmart/entity-map.json: linked[2].hold: is required when on_erasure is 'keep'`).
+
+| File | Holds |
+|---|---|
+| `client.json` | name, industry, template, description, what its users are called (`principal_label`), database kind and `.env` prefix, where logs come from |
+| `entity-map.json` | the data principal's table and columns, the erasure columns, linked tables and what happens to them on erasure (`delete`, `anonymise`, `report`, `keep` with a legal `hold`), sessions, activity signals |
+| `log-mapping.json` | how the client's own log fields map to the NigraniAI Log Format (same format as the log service) |
+
+Secrets never go in the folder: they stay in `.env` under the prefix named in `client.json`.
+`GET /api/client` gives any signed-in user `{name, industry, template, principal_label}` for the screens'
+wording. `/api/retention/erasure` also returns `labels` ({key: label}) for its checks and remaining counts.
+
+**Industry templates** (`templates/<id>/template.json`, checked against `templates/schema.json`): the
+purposes, table hints and retention rules a new client starts from. `ecommerce` also holds ShopSmart's
+starting rule sets (`default_policy.json`, `default_retention.json`, `default_breach.json`,
+`default_datamap.json`), which are also the legal floor for the DPDP locks. A client folder's own
+`default_*.json` (written when the client is activated) wins over its template's; the service won't start
+without them. Rules that cite an industry law are marked `needs_legal_review: true` until a lawyer confirms
+them. `NIGRANI_TEMPLATES_DIR` overrides where templates are read from (default: `templates/` next to
+`clients/`).
+
+### Setup API (the wizard's backend)
+
+`consent_service/setup_api.py`, routes in `server.py`. **Root user only:** `setup:Read` / `setup:Write` are
+refused to everyone else, whatever their policies say.
+
+| Route | Does |
+|---|---|
+| `GET /api/setup/state` | the saved draft (`data/setup/draft.json`) and whether it was activated |
+| `POST /api/setup/test-db` | `{kind, url}` or `{kind: "supabase", supabase_url, service_key}` → the connector's `test()`; when the login can write, also `read_only_sql` to create a read-only user |
+| `POST /api/setup/discover` | same body → `{tables, personal_columns, foreign_keys, principal_candidates}` from table and column **names** (no values are read) |
+| `GET /api/setup/templates` | the industry templates |
+| `PUT /api/setup/draft` | saves the draft → `{saved, baseline: {ok, issues}, problems}`: names that don't exist in the database, client folder rules, anything weaker than the template's legal floor |
+| `POST /api/setup/activate` | only when there are no problems: writes `clients/<id>/` (the three client files and the four starting rule sets) and returns the `.env` lines to add |
+| `GET /api/setup/log-status` | `{source, last_line_at, lines_24h}` |
+
+**Secrets are never stored.** The connection URL or key is sent with `test-db` and `discover` only. It is
+removed from the draft, and error messages hide it. Activation prints `.env` lines with placeholders for the
+admin to fill in. The draft accepts the wizard's own field names as well as the contract's (C2, C3).
+
+Activation never replaces an existing client folder and never touches this copy's `data/`. The new client's
+copy creates version 1 of each rule set from its folder on first start. Its consent rules R1–R8, breach
+detectors D1–D7, clocks and anomaly settings are the same as every client's. Every legal minimum in its
+starting schedule is locked by the DPDP baseline.
+
+`test-db` and `discover` need the database drivers: `pip install -r requirements.txt`.
+
+`tests/golden_shopsmart.py` records what the service answers for ShopSmart (`tests/golden/`) and
+`--compare` shows any difference, so a change can prove it kept ShopSmart's results. `tests/test_client_config.py`
+checks the folder rules; `tests/test_templates.py` checks every template and that each client's holds exist in its template; `tests/test_setup_api.py` checks the setup API (`SETUP_TEST_DB=1` also against `test-apps/clinic`).
+
 ### `.env` (server only)
 
 | Key | Required | Meaning |
 |---|---|---|
-| `CLIENT_NAME`, `CLIENT_ID` | yes | the client this copy is built for (default `ShopSmart`) |
+| `NIGRANI_CLIENT_DIR` | no | the client folder, relative to `dashboard/` (default `../clients/shopsmart`); see "The client folder" below |
+| `CLIENT_NAME`, `CLIENT_ID` | no | older way to name the client; `client.json` wins (a warning is printed if they differ) |
 | `SUPABASE_URL` | yes | NigraniAI project: sign-in and logs |
 | `GUARDRAIL_ANON_KEY` | yes | verifies sign-ins; reads logs with the user's JWT |
 | `SUPABASE_SERVICE_KEY` | yes | Auth admin API: creating, deactivating and deleting staff accounts |
 | `SUPABASE_DB_SCHEMA` | yes | `guardrail` |
 | `SUPABASE_DB_PASSWORD` | no | unused (left blank) |
 | `SHOP_SUPABASE_URL`, `SHOP_SUPABASE_SERVICE_KEY` | yes | the client's shop database, read-only |
+| `LOG_STORE` | no (`supabase`) | where application logs are read from: `supabase` or `clickhouse` (see §11) |
+| `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | with `LOG_STORE=clickhouse` | the ClickHouse filled by `log-service/` (default `http://localhost:8123`, `nigrani`) |
 | `CENTRAL_URL`, `CENTRAL_ANON_KEY`, `CENTRAL_CLIENT_KEY` | optional central reporting | where this copy sends its health summary, and its key |
 | `CENTRAL_REPORT_MINUTES` | no (15) | how often this copy reports to the provider |
 | `CONSENT_PORT`, `CONSENT_ALLOWED_ORIGINS` | no | `8091` · browser origins (default `http://localhost:8090`) |
@@ -1004,7 +1062,52 @@ Everything the system stores is JSON in `consent_service/data/` (created on firs
 
 The ML model, scan results and log windows live only in memory and are rebuilt after a restart.
 
+### Where the logs are read from
+
+Application logs (`activity_logs`) are read from one of two places, chosen by `LOG_STORE` in `.env`:
+
+| `LOG_STORE` | Logs come from | Use |
+|---|---|---|
+| `supabase` (default) | `guardrail.activity_logs` in the NigraniAI Supabase project | small clients, development |
+| `clickhouse` | `nigrani.activity_logs` in ClickHouse, filled by the Java log service through Kafka (`log-service/`) | scale: billions of lines, stored ~17x smaller |
+
+With `clickhouse`, every log read goes there: the service's own reads (breach scan, anomaly model, PII log
+scan, data map, evidence) and the pages' reads (Log Telemetry, Dashboard charts, Anomaly, Breach evidence),
+which then go through `GET`/`HEAD /api/logs/activity_logs`. That route accepts the same PostgREST queries the
+pages already send and answers them from ClickHouse (`consent_service/log_store.py`), only for this copy's
+`CLIENT_ID`, with every value passed as a query parameter. Switching back to `supabase` is a restart.
+ClickHouse keeps the last 90 days; older logs move each night to the log service's archive files (kept 400
+days; `log-service/README.md` section 7), so with `clickhouse` the pages and scans cover the last 90 days.
+
+What stays in Supabase: sign-in, `database_logs`, and the flags Supabase computes on its own copy of the logs
+(`compliance_alerts`, `rule_*` views). Logs imported from Supabase keep their ids, so those flags still show;
+lines that arrive only through the log service don't get them yet.
+
+To move a client's history: `python log-service/tools/import_supabase.py --env dashboard/.env --client <id>`
+(read-only on Supabase; `--follow` keeps copying new rows until the client's apps send to the log service).
+Checked on ShopSmart (44,935 lines): every page query, breach detector and the anomaly model's input gave the
+same result from both stores; the breach scan ran in 2.2 s instead of 7.3 s.
+
 ---
+
+### Reading other databases (connectors)
+
+`connectors/` reads a client's own database, PostgreSQL, MySQL or Supabase, through one interface:
+`test()`, `schema()`, `foreign_keys()`, `primary_key(table)`, `count(table, where)` and
+`select(table, columns, where, order, limit, offset)`. Build one with `connectors.from_settings({"DB_KIND":
+"postgres", "DB_URL": ...})`, or `connectors.from_env("SHOP_")` (`SHOP_DB_KIND`, default `supabase`).
+
+- **Read-only:** every session is opened read-only, and `test()` reports `read_only: false` when the login
+  could write (directly or through a role), so the onboarding can ask for a SELECT-only login instead.
+- **Safe:** table and column names must exist in the database and are quoted; values are always parameters.
+- **Same results everywhere:** `["col", "eq", None]` is IS NULL, an empty `in` list matches nothing, and values
+  come back as Supabase returns them (times as UTC ISO text, numbers, true/false, JSON objects).
+- **Fit for the server:** a pool of 4 connections per database (parallel requests never share one), a dropped
+  connection is replaced and the query retried once, the column list is cached for 30 s, 20 s query limit.
+
+Not used by the pages yet: the dashboard still reads ShopSmart through Supabase. `connectors/compat.py` gives
+the old `shop_schema()` and `_all()` shapes for the switch. Tests and the clinic test databases:
+`test-apps/clinic/README.md`. Needs `pip install -r requirements.txt` (psycopg, PyMySQL with `cryptography`).
 
 ## 12. Operations and provider commands
 
@@ -1049,11 +1152,13 @@ central project of the operator's choice. It is off unless the three `CENTRAL_*`
 ## 13. Building the next client's copy
 
 1. **Copy** the project without `consent_service/data/` (each copy starts with an empty data folder).
-2. **`.env`:** the new client's `CLIENT_NAME` / `CLIENT_ID`, their NigraniAI-format log project and
+2. **Client folder:** `clients/<id>/` with `client.json`, `entity-map.json` and `log-mapping.json` (copy
+   `clients/shopsmart/` and change it; see "The client folder"), and `NIGRANI_CLIENT_DIR` pointing at it.
+   **`.env`:** their NigraniAI-format log project and
    shop database URLs and keys, `ROOT_EMAIL` for their admin, your `GROK_API_KEY` and Razorpay keys.
 3. **`frontend/config.js`:** their NigraniAI URL and anon key, and the service URL.
 4. **`provider.json`:** your seller details, their plan catalogue and prices, `initial_plan`.
-5. **Starting policies** (`consent_service/default_*.json`), adjusted to their data inventory:
+5. **Starting policies** (`default_*.json` in their client folder, else `templates/<template>/`), adjusted to their data inventory:
    - `default_policy.json`: purposes, processing sources, notices, consent fields, rules, inventory;
    - `default_retention.json`: retention rules for their tables and legal minimums;
    - `default_breach.json`: detectors, response clocks, notice contact, anomaly settings.
@@ -1134,10 +1239,7 @@ consent_service/
                               and register, anomaly model, AI proxy, usage, readiness, billing,
                               Razorpay, provider commands
   provider.json               the provider's seller details, billing rules and plan catalogue
-  default_policy.json         starting consent policy (ShopSmart Customer Data Inventory)
-  default_retention.json      starting retention schedule
-  default_breach.json         starting detectors, clocks and anomaly settings
-  default_datamap.json        starting data map declarations
+  client_config.py            loads and checks the client folder and the industry templates
   dpdp_baseline.py            the DPDP baseline: which rules are fixed by law and the limits on them (§5.11)
   pii_engine.py               PII detection v2: validators, checksums, fused verdicts (§5.7b)
   pii_ner_worker.py           optional local language model for names and places (runs in .pii-venv)

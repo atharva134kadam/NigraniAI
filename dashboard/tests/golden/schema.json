@@ -1,0 +1,717 @@
+{
+ "blocked_columns": [
+  "cancel_reason",
+  "city",
+  "comment",
+  "email",
+  "failure_reason",
+  "full_name",
+  "idempotency_key",
+  "label",
+  "line1",
+  "line2",
+  "message",
+  "name",
+  "note",
+  "password_hash",
+  "payment_reference",
+  "phone",
+  "pincode",
+  "provider_order_id",
+  "provider_payment_id",
+  "reason",
+  "refund_id",
+  "return_reason",
+  "reviewer_name",
+  "ship_city",
+  "ship_full_name",
+  "ship_line1",
+  "ship_line2",
+  "ship_phone",
+  "ship_pincode",
+  "ship_state",
+  "state",
+  "title",
+  "token_hash"
+ ],
+ "tables": {
+  "auth_refresh_tokens": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "expires_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "revoked",
+    "type": "boolean"
+   },
+   {
+    "name": "token_hash",
+    "type": "character varying"
+   },
+   {
+    "name": "user_id",
+    "type": "int64"
+   }
+  ],
+  "auth_users": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "email",
+    "type": "character varying"
+   },
+   {
+    "name": "failed_login_attempts",
+    "type": "int32"
+   },
+   {
+    "name": "locked_until",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "password_hash",
+    "type": "character varying"
+   },
+   {
+    "name": "role",
+    "type": "character varying"
+   }
+  ],
+  "customer_addresses": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "city",
+    "type": "character varying"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "default_address",
+    "type": "boolean"
+   },
+   {
+    "name": "full_name",
+    "type": "character varying"
+   },
+   {
+    "name": "label",
+    "type": "character varying"
+   },
+   {
+    "name": "line1",
+    "type": "character varying"
+   },
+   {
+    "name": "line2",
+    "type": "character varying"
+   },
+   {
+    "name": "phone",
+    "type": "character varying"
+   },
+   {
+    "name": "pincode",
+    "type": "character varying"
+   },
+   {
+    "name": "state",
+    "type": "character varying"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "customer_orders": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "cancel_reason",
+    "type": "character varying"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "currency",
+    "type": "character varying"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "delivered_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "discount_amount",
+    "type": "numeric"
+   },
+   {
+    "name": "idempotency_key",
+    "type": "character varying"
+   },
+   {
+    "name": "payment_method",
+    "type": "character varying"
+   },
+   {
+    "name": "payment_reference",
+    "type": "character varying"
+   },
+   {
+    "name": "payment_status",
+    "type": "character varying"
+   },
+   {
+    "name": "reservation_ref",
+    "type": "character varying"
+   },
+   {
+    "name": "return_reason",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_city",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_full_name",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_line1",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_line2",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_phone",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_pincode",
+    "type": "character varying"
+   },
+   {
+    "name": "ship_state",
+    "type": "character varying"
+   },
+   {
+    "name": "shipping_fee",
+    "type": "numeric"
+   },
+   {
+    "name": "status",
+    "type": "character varying"
+   },
+   {
+    "name": "subtotal",
+    "type": "numeric"
+   },
+   {
+    "name": "tax_amount",
+    "type": "numeric"
+   },
+   {
+    "name": "tax_inclusive",
+    "type": "boolean"
+   },
+   {
+    "name": "total_amount",
+    "type": "numeric"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "type": "int64"
+   }
+  ],
+  "customer_wishlist": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "added_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "product_id",
+    "type": "int64"
+   }
+  ],
+  "customers": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "auth_user_id",
+    "type": "int64"
+   },
+   {
+    "name": "consent_notice_version(2)",
+    "type": "character varying"
+   },
+   {
+    "name": "2.Terms_updated_at(2)",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "2.Terms_consented_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "2.Terms_created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "deletion_requested_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "email",
+    "type": "character varying"
+   },
+   {
+    "name": "erased_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "marketing_consent(optional)",
+    "type": "boolean"
+   },
+   {
+    "name": "name",
+    "type": "character varying"
+   },
+   {
+    "name": "phone",
+    "type": "character varying"
+   },
+   {
+    "name": "Terms_and_Condition",
+    "type": "boolean"
+   },
+   {
+    "name": "Terms_accepted_at_Time",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "Terms_version",
+    "type": "character varying"
+   },
+   {
+    "name": "consent_notice_version",
+    "type": "character varying"
+   },
+   {
+    "name": "consent_updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "consented_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "marketing_consent",
+    "type": "boolean"
+   },
+   {
+    "name": "privacy_notice_accepted",
+    "type": "boolean"
+   },
+   {
+    "name": "terms_accepted",
+    "type": "boolean"
+   },
+   {
+    "name": "terms_accepted_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "demo_violation_switches": [
+   {
+    "name": "name",
+    "type": "character varying"
+   },
+   {
+    "name": "enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp without time zone"
+   }
+  ],
+  "inventory_reservation_lines": [
+   {
+    "name": "reservation_id",
+    "type": "int64"
+   },
+   {
+    "name": "product_id",
+    "type": "int64"
+   },
+   {
+    "name": "quantity",
+    "type": "int32"
+   }
+  ],
+  "inventory_reservations": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "order_ref",
+    "type": "character varying"
+   },
+   {
+    "name": "released_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "status",
+    "type": "character varying"
+   }
+  ],
+  "notifications": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "message",
+    "type": "character varying"
+   },
+   {
+    "name": "recipient_id",
+    "type": "int64"
+   },
+   {
+    "name": "status",
+    "type": "character varying"
+   },
+   {
+    "name": "type",
+    "type": "character varying"
+   }
+  ],
+  "order_line_items": [
+   {
+    "name": "order_id",
+    "type": "int64"
+   },
+   {
+    "name": "category",
+    "type": "character varying"
+   },
+   {
+    "name": "image_url",
+    "type": "character varying"
+   },
+   {
+    "name": "name",
+    "type": "character varying"
+   },
+   {
+    "name": "product_id",
+    "type": "int64"
+   },
+   {
+    "name": "quantity",
+    "type": "int32"
+   },
+   {
+    "name": "unit_price",
+    "type": "numeric"
+   }
+  ],
+  "order_status_history": [
+   {
+    "name": "order_id",
+    "type": "int64"
+   },
+   {
+    "name": "actor",
+    "type": "character varying"
+   },
+   {
+    "name": "changed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "note",
+    "type": "character varying"
+   },
+   {
+    "name": "status",
+    "type": "character varying"
+   }
+  ],
+  "payment_webhook_events": [
+   {
+    "name": "event_id",
+    "type": "character varying"
+   },
+   {
+    "name": "event_type",
+    "type": "character varying"
+   },
+   {
+    "name": "received_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "payments": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "amount",
+    "type": "numeric"
+   },
+   {
+    "name": "captured_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "currency",
+    "type": "character varying"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "failure_reason",
+    "type": "character varying"
+   },
+   {
+    "name": "mode",
+    "type": "character varying"
+   },
+   {
+    "name": "order_id",
+    "type": "int64"
+   },
+   {
+    "name": "payment_method",
+    "type": "character varying"
+   },
+   {
+    "name": "provider",
+    "type": "character varying"
+   },
+   {
+    "name": "provider_method",
+    "type": "character varying"
+   },
+   {
+    "name": "provider_order_id",
+    "type": "character varying"
+   },
+   {
+    "name": "provider_payment_id",
+    "type": "character varying"
+   },
+   {
+    "name": "refund_id",
+    "type": "character varying"
+   },
+   {
+    "name": "status",
+    "type": "character varying"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "type": "int64"
+   }
+  ],
+  "product_reviews": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "comment",
+    "type": "character varying"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "customer_id",
+    "type": "int64"
+   },
+   {
+    "name": "product_id",
+    "type": "int64"
+   },
+   {
+    "name": "rating",
+    "type": "int32"
+   },
+   {
+    "name": "reviewer_name",
+    "type": "character varying"
+   },
+   {
+    "name": "title",
+    "type": "character varying"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "verified_purchase",
+    "type": "boolean"
+   }
+  ],
+  "product_stock_adjustments": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "actor_user_id",
+    "type": "int64"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "delta",
+    "type": "int32"
+   },
+   {
+    "name": "product_id",
+    "type": "int64"
+   },
+   {
+    "name": "product_name",
+    "type": "character varying"
+   },
+   {
+    "name": "reason",
+    "type": "character varying"
+   },
+   {
+    "name": "resulting_stock",
+    "type": "int32"
+   }
+  ],
+  "products": [
+   {
+    "name": "id",
+    "type": "int64"
+   },
+   {
+    "name": "category",
+    "type": "character varying"
+   },
+   {
+    "name": "description",
+    "type": "character varying"
+   },
+   {
+    "name": "image_url",
+    "type": "character varying"
+   },
+   {
+    "name": "name",
+    "type": "character varying"
+   },
+   {
+    "name": "price",
+    "type": "numeric"
+   },
+   {
+    "name": "rating_average",
+    "type": "numeric"
+   },
+   {
+    "name": "rating_count",
+    "type": "int32"
+   },
+   {
+    "name": "seed_key",
+    "type": "character varying"
+   },
+   {
+    "name": "stock_quantity",
+    "type": "int32"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ]
+ }
+}

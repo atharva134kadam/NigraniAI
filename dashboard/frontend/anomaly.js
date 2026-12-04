@@ -166,7 +166,7 @@ const Anomaly = (() => {
   async function loadLines(s) {
     A.lines[s.id] = { loading: true }; render();
     try {
-      const u = new URL(`${DASH_URL}/rest/v1/activity_logs`);
+      const u = await LogStore.url("activity_logs");
       u.searchParams.set("select", "id,logged_at,service,level,event,kind,http_status,route"); u.searchParams.set("id", `in.(${s.sample_ids.slice(0, 15).join(",")})`); u.searchParams.set("order", "logged_at.asc");
       const r = await authedFetch(u, { headers: { "Accept-Profile": DB_SCHEMA } });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);

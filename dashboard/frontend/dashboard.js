@@ -34,7 +34,7 @@ const Dashboard = (() => {
 
   /* ---------- data: compact log window ---------- */
   async function page(params) {
-    const u = new URL(`${DASH_URL}/rest/v1/activity_logs`);
+    const u = await LogStore.url("activity_logs");
     Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
     const r = await authedFetch(u, { headers: { "Accept-Profile": DB_SCHEMA, Prefer: "count=exact" } });
     if (!r.ok) throw new Error(`activity_logs → ${r.status}`);
@@ -79,7 +79,7 @@ const Dashboard = (() => {
 
   /* ---------- data: module summaries + all-time log facts ---------- */
   async function countRows(table, params = {}, select = "id") {
-    const u = new URL(`${DASH_URL}/rest/v1/${table}`);
+    const u = await LogStore.url(table);
     u.searchParams.set("select", select); u.searchParams.set("limit", "1");
     Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
     const r = await authedFetch(u, { headers: { "Accept-Profile": DB_SCHEMA, Prefer: "count=exact" } });

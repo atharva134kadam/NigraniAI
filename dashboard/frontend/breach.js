@@ -352,7 +352,7 @@ const Breach = (() => {
     const src = d.source || s.source || "activity_logs";
     const cols = src === "database_logs" ? "id,logged_at,service,level,event,operation,db_table,row_count" : "id,logged_at,service,level,event,kind,http_status,route";
     try {
-      const u = new URL(`${DASH_URL}/rest/v1/${src}`);
+      const u = await LogStore.url(src);
       u.searchParams.set("select", cols); u.searchParams.set("id", `in.(${s.sample_ids.join(",")})`); u.searchParams.set("order", "logged_at.asc");
       const r = await authedFetch(u, { headers: { "Accept-Profile": DB_SCHEMA } });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);

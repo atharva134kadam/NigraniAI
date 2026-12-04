@@ -1,0 +1,790 @@
+{
+ "history": [
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 55
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 75
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 74
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 55
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 75
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 74
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 55
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 79
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 55
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 81
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    }
+   ],
+   "grade": "B",
+   "score": 81
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 53
+    }
+   ],
+   "grade": "B",
+   "score": 78
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 2,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 31
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 85
+    }
+   ],
+   "grade": "B",
+   "score": 81
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 3,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 54
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 84
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 3,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 54
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 84
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 3,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 54
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "exposure",
+     "label": "Public exposure",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 84
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 0,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": null
+    },
+    {
+     "findings": 0,
+     "key": "retention",
+     "label": "Retention",
+     "score": null
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 20
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 70
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 3,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 54
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 82
+  },
+  {
+   "areas": [
+    {
+     "findings": 4,
+     "key": "monitoring",
+     "label": "Security monitoring",
+     "score": 50
+    },
+    {
+     "findings": 4,
+     "key": "breach",
+     "label": "Breach readiness",
+     "score": 65
+    },
+    {
+     "findings": 3,
+     "key": "consent",
+     "label": "Consent & purpose",
+     "score": 54
+    },
+    {
+     "findings": 3,
+     "key": "retention",
+     "label": "Retention",
+     "score": 100
+    },
+    {
+     "findings": 3,
+     "key": "access",
+     "label": "Access control",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "logging",
+     "label": "Logging coverage",
+     "score": 100
+    },
+    {
+     "findings": 4,
+     "key": "evidence",
+     "label": "Records & evidence",
+     "score": 100
+    },
+    {
+     "findings": 2,
+     "key": "inventory",
+     "label": "Data inventory",
+     "score": 84
+    }
+   ],
+   "grade": "B",
+   "score": 82
+  }
+ ]
+}

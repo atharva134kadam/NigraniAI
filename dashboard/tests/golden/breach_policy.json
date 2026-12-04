@@ -1,0 +1,238 @@
+{
+ "anomaly": {
+  "auto_open": false,
+  "bucket_minutes": 5,
+  "enabled": true,
+  "min_history": 12,
+  "sensitivity": "high"
+ },
+ "change_note": "high",
+ "clocks": {
+  "board_initial_hours": 24,
+  "board_report_hours": 72,
+  "cert_in_hours": 6,
+  "principals_hours": 48,
+  "warn_hours": 12
+ },
+ "contact": {
+  "email": "",
+  "name": "",
+  "phone": "",
+  "role": "Data Protection Officer"
+ },
+ "detectors": [
+  {
+   "auto_open": true,
+   "category": "confidentiality",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D1",
+   "match": [
+    {
+     "field": "http_status",
+     "op": "eq",
+     "value": "401"
+    }
+   ],
+   "measure": "count",
+   "name": "Burst of failed sign-ins",
+   "ref": "DPDP Act 2023 · s.8(5) · CERT-In: unauthorised access",
+   "severity": "high",
+   "source": "activity_logs",
+   "steps": [
+    "Check whether any sign-in succeeded from the same source after the burst",
+    "Lock or reset affected accounts",
+    "Rate-limit or block the source"
+   ],
+   "threshold": 20,
+   "why": "Many rejected sign-ins in a short time suggest password guessing or stolen-credential testing. A success after the burst may mean an account was taken over.",
+   "window": {
+    "n": 10,
+    "unit": "minutes"
+   }
+  },
+  {
+   "auto_open": false,
+   "category": "availability",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D2",
+   "match": [
+    {
+     "field": "http_status",
+     "op": "gte",
+     "value": "500"
+    }
+   ],
+   "measure": "count",
+   "name": "Services holding personal data are failing",
+   "ref": "DPDP Act 2023 · s.2(u) (loss of access)",
+   "severity": "medium",
+   "source": "activity_logs",
+   "steps": [
+    "Confirm whether personal data was unavailable or lost, or only the service was slow",
+    "Restore service and check data integrity",
+    "Record the duration and the customers affected"
+   ],
+   "threshold": 5,
+   "why": "Loss of access to personal data is a personal data breach under s.2(u) when it compromises availability, e.g. customers cannot reach their account or orders.",
+   "window": {
+    "n": 15,
+    "unit": "minutes"
+   }
+  },
+  {
+   "auto_open": false,
+   "category": "confidentiality",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D3",
+   "match": [
+    {
+     "field": "risk_indicators",
+     "op": "has",
+     "value": "pii_pattern_masked"
+    }
+   ],
+   "measure": "count",
+   "name": "Personal data written to application logs",
+   "ref": "DPDP Act 2023 · s.2(u) (accidental disclosure), s.8(5)",
+   "severity": "medium",
+   "source": "activity_logs",
+   "steps": [
+    "Open the log lines and confirm whether it is real personal data or a false match",
+    "Purge raw copies from log stores and backups",
+    "Fix the code that logged it"
+   ],
+   "threshold": 1,
+   "why": "Card numbers, emails or phone numbers in logs are an accidental disclosure to everyone who can read the logs. The masker caught these; check whether the raw value reached any log store.",
+   "window": {
+    "n": 1,
+    "unit": "days"
+   }
+  },
+  {
+   "auto_open": true,
+   "category": "confidentiality",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D4",
+   "match": [
+    {
+     "field": "personal_data",
+     "op": "is",
+     "value": "true"
+    }
+   ],
+   "measure": "sum",
+   "name": "Bulk read of personal data",
+   "ref": "DPDP Act 2023 · s.8(5) · CERT-In: data breach / data leak",
+   "severity": "critical",
+   "source": "database_logs",
+   "steps": [
+    "Identify the query, caller and destination",
+    "Revoke the credentials used",
+    "Estimate which customers' records were read"
+   ],
+   "sum_field": "row_count",
+   "threshold": 500,
+   "why": "An unusually large number of personal-data rows read in a few minutes is the typical shape of data exfiltration.",
+   "window": {
+    "n": 5,
+    "unit": "minutes"
+   }
+  },
+  {
+   "auto_open": false,
+   "category": "confidentiality",
+   "enabled": true,
+   "group_by": "actor_ref",
+   "id": "D5",
+   "match": [
+    {
+     "field": "event",
+     "op": "eq",
+     "value": "CUSTOMER_LIST_VIEWED"
+    }
+   ],
+   "measure": "count",
+   "name": "Staff opened the full customer list",
+   "ref": "DPDP Act 2023 · s.8(5) (access control)",
+   "severity": "low",
+   "source": "activity_logs",
+   "steps": [
+    "Confirm the staff member had a business reason",
+    "Check whether the list was exported or copied"
+   ],
+   "threshold": 1,
+   "why": "Viewing every customer at once should be rare and tied to a task. Repeated views can indicate misuse by an insider.",
+   "window": {
+    "n": 1,
+    "unit": "hours"
+   }
+  },
+  {
+   "auto_open": false,
+   "category": "integrity",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D6",
+   "match": [
+    {
+     "field": "status",
+     "op": "eq",
+     "value": "error"
+    }
+   ],
+   "measure": "count",
+   "name": "Database errors on personal-data services",
+   "ref": "DPDP Act 2023 · s.2(u) (alteration, loss of access)",
+   "severity": "medium",
+   "source": "database_logs",
+   "steps": [
+    "Check the SQL state and whether any write was lost",
+    "Reconcile affected records"
+   ],
+   "threshold": 1,
+   "why": "Failed writes or lost connections can leave personal data altered, incomplete or unavailable.",
+   "window": {
+    "n": 15,
+    "unit": "minutes"
+   }
+  },
+  {
+   "auto_open": false,
+   "category": "integrity",
+   "enabled": true,
+   "group_by": "service",
+   "id": "D7",
+   "match": [
+    {
+     "field": "event",
+     "op": "eq",
+     "value": "retention_sweep_failed"
+    }
+   ],
+   "measure": "count",
+   "name": "Erasure and retention jobs are failing",
+   "ref": "DPDP Act 2023 · s.8(7), s.12(3)",
+   "severity": "medium",
+   "source": "activity_logs",
+   "steps": [
+    "Fix the job and re-run it",
+    "Check Retention for customers whose erasure is now overdue"
+   ],
+   "threshold": 3,
+   "why": "When the job that erases data fails, personal data is kept after it should have been deleted. Not a breach by itself, but it breaks s.8(7) and s.12(3).",
+   "window": {
+    "n": 1,
+    "unit": "hours"
+   }
+  }
+ ],
+ "lookback_days": 7,
+ "name": "ShopSmart breach response",
+ "organisation": "ShopSmart",
+ "source": "DPDP Act 2023 s.2(u), s.8(5)-(6); DPDP Rules 2025 Rule 7; CERT-In Directions of 28 April 2022",
+ "version": 3
+}

@@ -14,7 +14,7 @@
 
 ---
 
-NigraniAI is a compliance platform for India's  **Digital Personal Data Protection Act, 2023** and the
+Hello  NigraniAI is a compliance platform for India's  **Digital Personal Data Protection Act, 2023** and the
 **DPDP Rules, 2025**. Instead of questionnaires, it reads a company's live logs and database
 (read-only) and shows, in real time, where the company stands, why, and what to fix: where personal
 data lives, whether every use has consent and a purpose, what is due for deletion, whether a breach is
@@ -31,7 +31,7 @@ This repository holds everything a teammate needs to run, understand and improve
 
 ## Contents
 
-1. [What NigraniAI does](#1-what-nigraniai-does)
+1. [what nigrani ai do](#1-what-nigrani-ai-do)
 2. [How it works](#2-how-it-works)
 3. [Technology](#3-technology)
 4. [Repository layout](#4-repository-layout)
@@ -49,7 +49,7 @@ This repository holds everything a teammate needs to run, understand and improve
 
 ---
 
-## 1. What NigraniAI does
+## 1. what nigrani ai do
 
 Each client company gets **its own copy** of the dashboard, connected to its own systems. Today's
 reference client is **ShopSmart**, an e-commerce website.
@@ -328,7 +328,7 @@ Start from [`dashboard/.env.example`](dashboard/.env.example).
 
 | Setting | Required | What it is |
 |---|---|---|
-| `CLIENT_NAME`, `CLIENT_ID` | yes | The client this copy belongs to; shown across the dashboard |
+| `NIGRANI_CLIENT_DIR` | no | The client folder (`client.json`, `entity-map.json`, `log-mapping.json`), relative to `dashboard/`; default `../clients/shopsmart` |
 | `SUPABASE_URL` | yes | NigraniAI Supabase project (sign-in and logs) |
 | `SUPABASE_SERVICE_KEY` | yes | Server-only key for managing staff accounts |
 | `GUARDRAIL_ANON_KEY` | yes | Public key used to verify sign-ins; logs are read with the user's own login |

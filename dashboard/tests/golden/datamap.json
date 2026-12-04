@@ -1,0 +1,315 @@
+{
+ "config": {
+  "ignore_tables": [
+   "statistics",
+   "key_column_usage",
+   "columns",
+   "tables",
+   "pg_stat_statements"
+  ],
+  "processors": [
+   {
+    "country": "India",
+    "data_categories": [
+     "financial",
+     "contact"
+    ],
+    "dpa": true,
+    "id": "razorpay",
+    "name": "Razorpay",
+    "notes": "Data processing terms are part of the Razorpay merchant agreement.",
+    "purposes": [
+     "payment"
+    ],
+    "role": "Payment gateway"
+   },
+   {
+    "country": "India (Mumbai, ap-south-1)",
+    "data_categories": [],
+    "dpa": true,
+    "id": "supabase-shop",
+    "name": "Supabase (shop database)",
+    "notes": "Supabase DPA signed from the Supabase dashboard (Organization → Legal documents).",
+    "purposes": [],
+    "role": "Hosts the shop database"
+   },
+   {
+    "country": "India (Mumbai, ap-south-1)",
+    "data_categories": [],
+    "dpa": true,
+    "id": "supabase-logs",
+    "name": "Supabase (NigraniAI log store)",
+    "notes": "Supabase DPA signed from the Supabase dashboard (Organization → Legal documents).",
+    "purposes": [],
+    "role": "Stores application logs"
+   }
+  ],
+  "rev": 5,
+  "services": {
+   "analytics-service": {
+    "note": "Decided 19 Oct 2026: switch to anonymised / aggregated data; no personal-data purpose granted",
+    "purposes": []
+   },
+   "api-gateway": {
+    "note": "Routes requests; stores no personal data",
+    "purposes": []
+   },
+   "authentication-service": {
+    "note": "Sign-in and sessions",
+    "purposes": [
+     "account"
+    ]
+   },
+   "customer-service": {
+    "note": "Profiles, addresses, wishlist, consent and erasure",
+    "purposes": [
+     "account",
+     "delivery",
+     "marketing"
+    ]
+   },
+   "discovery-server": {
+    "note": "Service registry (Eureka); no personal data",
+    "purposes": []
+   },
+   "notification-service": {
+    "note": "Order, payment and promotional notifications",
+    "purposes": [
+     "order_fulfilment",
+     "payment",
+     "marketing"
+    ]
+   },
+   "order-service": {
+    "note": "Orders and returns",
+    "purposes": [
+     "order_fulfilment",
+     "delivery"
+    ]
+   },
+   "payment-service": {
+    "note": "Payments through Razorpay",
+    "purposes": [
+     "payment"
+    ]
+   },
+   "product-service": {
+    "note": "Catalogue, stock and customer reviews",
+    "purposes": [
+     "account"
+    ]
+   }
+  },
+  "tables": {
+   "auth_refresh_tokens": {
+    "purposes": [
+     "account"
+    ],
+    "retention": ""
+   },
+   "auth_users": {
+    "purposes": [
+     "account"
+    ],
+    "retention": "Kept while the account exists; erased with the customer account (erasure request E1, inactive-account rule I1)"
+   },
+   "customers": {
+    "purposes": [
+     "account",
+     "order_fulfilment",
+     "delivery",
+     "marketing"
+    ],
+    "retention": ""
+   },
+   "order_line_items": {
+    "purposes": [
+     "order_fulfilment"
+    ],
+    "retention": ""
+   },
+   "order_status_history": {
+    "purposes": [
+     "order_fulfilment"
+    ],
+    "retention": ""
+   },
+   "payment_webhook_events": {
+    "purposes": [
+     "payment"
+    ],
+    "retention": ""
+   }
+  }
+ },
+ "history": [
+  {
+   "gaps": 37,
+   "personal_columns": 44,
+   "personal_tables": 13,
+   "score": 0
+  },
+  {
+   "gaps": 14,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 50
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 13,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 53
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 85
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 85
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 40,
+   "personal_tables": 9,
+   "score": 85
+  },
+  {
+   "gaps": 7,
+   "personal_columns": 40,
+   "personal_tables": 10,
+   "score": 62
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 3,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 84
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 99
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 99
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 99
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 99
+  },
+  {
+   "gaps": 2,
+   "personal_columns": 38,
+   "personal_tables": 9,
+   "score": 99
+  }
+ ]
+}

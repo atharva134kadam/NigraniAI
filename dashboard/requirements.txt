@@ -1,0 +1,3 @@
+psycopg[binary]==3.2.*
+# [rsa] adds "cryptography": MySQL 8 sign-in (caching_sha2_password) needs it
+PyMySQL[rsa]==1.1.*

@@ -1,0 +1,336 @@
+package ai.nigrani.logs;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+/**
+ * Moves logs older than {@code hotDays} (default 90) out of ClickHouse into compressed daily files, and deletes
+ * archive files older than {@code keepDays} (default 400; never below 365, the DPDP one-year minimum).
+ * <pre>
+ *   {archiveDir}/{client}/{yyyy}/{mm}/{yyyy-mm-dd}_{stamp}.ndjson.gz   one line per log, NigraniAI Log Format
+ *   {archiveDir}/{client}/{yyyy}/{mm}/{yyyy-mm-dd}_{stamp}.json        manifest: rows, sha256, status
+ * </pre>
+ * For each client and day, safely:
+ * <ol>
+ *   <li>the ids to archive are saved in ClickHouse (nigrani.archive_batches), so every later step works on
+ *       exactly those rows, even if a late line for that day arrives meanwhile (it goes in the next file);</li>
+ *   <li>those rows are written to a temporary file, flushed to disk, read back and counted, then renamed;</li>
+ *   <li>the manifest is written (status "written"); only then are exactly those ids deleted from ClickHouse,
+ *       checked gone, and the manifest marked "done".</li>
+ * </ol>
+ * A crash at any point loses nothing: a file without a manifest is removed (its rows are still in ClickHouse),
+ * and a manifest still "written" has its delete finished on the next run. One archiver runs at a time
+ * (a lock file in the archive folder).
+ */
+public final class Archiver {
+    private static final Logger LOG = LoggerFactory.getLogger(Archiver.class);
+    static final String BATCHES = "nigrani.archive_batches";
+    static final int LEGAL_MIN_KEEP_DAYS = 365;
+    private static final Pattern NAME = Pattern.compile("(\\d{4}-\\d\\d-\\d\\d)_[0-9TZ]+\\.(ndjson\\.gz|json|ndjson\\.gz\\.tmp|json\\.tmp)");
+    private static final Pattern SAFE_CLIENT = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS'Z'").withZone(ZoneOffset.UTC);
+    private static final String DAY_RANGE = "client_id = {c:String} AND logged_at >= toDateTime64({day:Date}, 3, 'UTC') "
+            + "AND logged_at < toDateTime64({day:Date} + 1, 3, 'UTC')";
+    private static final String IN_BATCH = " AND id IN (SELECT id FROM " + BATCHES + " WHERE batch = {b:String})";
+
+    /** What one run did (or, for a dry run, would do). */
+    public record Result(List<String> days, int files, long rows, int resumed, int pruned) {}
+
+    private final ClickHouseSink ch;
+    private final Path dir;
+    private final int hotDays, keepDays;
+    private final Clock clock;
+    /** Test hook: stop after the manifest is written, before the delete (as if the process died there). */
+    boolean crashBeforeDelete;
+
+    public Archiver(ClickHouseSink ch, Path dir, int hotDays, int keepDays, Clock clock) {
+        if (hotDays < 1) throw new IllegalArgumentException("NIGRANI_HOT_DAYS must be at least 1");
+        if (keepDays < LEGAL_MIN_KEEP_DAYS) {
+            throw new IllegalArgumentException("NIGRANI_ARCHIVE_KEEP_DAYS must be at least " + LEGAL_MIN_KEEP_DAYS
+                    + " (DPDP Rules: processing logs are kept for one year)");
+        }
+        this.ch = ch;
+        this.dir = dir;
+        this.hotDays = hotDays;
+        this.keepDays = keepDays;
+        this.clock = clock;
+    }
+
+    /** Archive every client (client == null) or one client. With dryRun nothing is written or deleted. */
+    public Result run(String client, boolean dryRun) throws IOException {
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        LocalDate cutoff = today.minusDays(hotDays);
+        if (dryRun) return new Result(plan(client, cutoff), 0, 0, 0, 0);
+
+        Files.createDirectories(dir);
+        try (FileChannel lockFile = FileChannel.open(dir.resolve(".archive.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock lock = tryLock(lockFile)) {
+            if (lock == null) {
+                LOG.info("archive: another archiver is running on {}; skipping", dir.toAbsolutePath());
+                return new Result(List.of(), 0, 0, 0, 0);
+            }
+            int resumed = cleanUpAndResume();
+            List<String> days = plan(client, cutoff);
+            int files = 0;
+            long rows = 0;
+            for (String d : days) {
+                String[] cd = d.split(" ");
+                long n = archiveDay(cd[0], LocalDate.parse(cd[1]));
+                if (n > 0) {
+                    files++;
+                    rows += n;
+                }
+            }
+            int pruned = prune(today.minusDays(keepDays));
+            if (files + resumed + pruned > 0) {
+                LOG.info("archive: {} rows in {} new files, {} unfinished files completed, {} files past {} days removed ({})",
+                        rows, files, resumed, pruned, keepDays, dir.toAbsolutePath());
+            }
+            return new Result(days, files, rows, resumed, pruned);
+        }
+    }
+
+    private static FileLock tryLock(FileChannel ch) throws IOException {
+        try {
+            return ch.tryLock();
+        } catch (OverlappingFileLockException e) {
+            return null;
+        }
+    }
+
+    /** "client day" for every day before the cutoff that still has rows in ClickHouse. */
+    private List<String> plan(String client, LocalDate cutoff) throws IOException {
+        Map<String, String> p = new LinkedHashMap<>();
+        p.put("cutoff", cutoff.toString());
+        String where = "logged_at < toDateTime64({cutoff:Date}, 3, 'UTC')";
+        if (client != null) {
+            where += " AND client_id = {c:String}";
+            p.put("c", client);
+        }
+        String out = ch.query("SELECT client_id, toString(toDate(logged_at, 'UTC')) AS day FROM " + ClickHouseSink.TABLE
+                + " WHERE " + where + " GROUP BY client_id, day ORDER BY client_id, day FORMAT TabSeparated", p);
+        List<String> days = new ArrayList<>();
+        for (String line : out.split("\n")) {
+            if (line.isBlank()) continue;
+            String[] f = line.split("\t");
+            if (!SAFE_CLIENT.matcher(f[0]).matches()) {
+                LOG.warn("archive: client id {} can't be a folder name; its old logs stay in ClickHouse", f[0]);
+                continue;
+            }
+            days.add(f[0] + " " + f[1]);
+        }
+        return days;
+    }
+
+    /** Archive one client's day; returns the number of rows archived (0 if none). */
+    long archiveDay(String client, LocalDate day) throws IOException {
+        String batch = UUID.randomUUID().toString();
+        Map<String, String> p = Map.of("c", client, "day", day.toString(), "b", batch);
+        ch.query("INSERT INTO " + BATCHES + " (batch, client_id, id) SELECT {b:String}, client_id, id FROM "
+                + ClickHouseSink.TABLE + " FINAL WHERE " + DAY_RANGE, p);
+        long expected = Long.parseLong(ch.query("SELECT count() FROM " + BATCHES + " WHERE batch = {b:String}", p).strip());
+        if (expected == 0) return 0;
+
+        Path monthDir = dir.resolve(client).resolve(String.format("%04d", day.getYear())).resolve(String.format("%02d", day.getMonthValue()));
+        Files.createDirectories(monthDir);
+        String base = day + "_" + STAMP.format(clock.instant());
+        Path file = monthDir.resolve(base + ".ndjson.gz");
+        Path tmp = monthDir.resolve(base + ".ndjson.gz.tmp");
+
+        long written = export(p, tmp);
+        Verified v = verify(tmp);
+        if (written != expected || v.lines != expected) {
+            Files.deleteIfExists(tmp);
+            throw new IOException("archive " + client + " " + day + ": expected " + expected + " rows, wrote " + written + ", read back " + v.lines + "; nothing deleted");
+        }
+        Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE);
+        syncDir(monthDir);
+
+        ObjectNode m = Json.MAPPER.createObjectNode();
+        m.put("client_id", client);
+        m.put("day", day.toString());
+        m.put("file", file.getFileName().toString());
+        m.put("rows", expected);
+        m.put("bytes", Files.size(file));
+        m.put("sha256", v.sha256);
+        m.put("batch", batch);
+        m.put("archived_at", clock.instant().toString());
+        m.put("status", "written");
+        Path manifest = monthDir.resolve(base + ".json");
+        writeManifest(manifest, m);
+
+        if (crashBeforeDelete) throw new IOException("test: stopped before the delete");
+        removeFromClickHouse(m, manifest);
+        LOG.info("archive: {} {} → {} ({} rows)", client, day, dir.relativize(file), expected);
+        return expected;
+    }
+
+    /** Stream exactly the batch's rows into a gzip file, one NigraniAI-format line each; returns the line count. */
+    private long export(Map<String, String> p, Path tmp) throws IOException {
+        String sql = "SELECT * FROM " + ClickHouseSink.TABLE + " FINAL WHERE " + DAY_RANGE + IN_BATCH
+                + " ORDER BY logged_at, id SETTINGS date_time_output_format = 'iso', output_format_json_quote_64bit_integers = 0"
+                + " FORMAT JSONEachRow";
+        long n = 0;
+        try (InputStream in = ch.stream(sql, p);
+             BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+             OutputStream fileOut = Files.newOutputStream(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+             GZIPOutputStream gz = new GZIPOutputStream(fileOut, 1 << 16);
+             BufferedWriter w = new BufferedWriter(new OutputStreamWriter(gz, StandardCharsets.UTF_8), 1 << 16)) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.isBlank()) continue;
+                ObjectNode row = (ObjectNode) Json.MAPPER.readTree(line);
+                JsonNode d = row.get("details");
+                if (d != null && d.isTextual()) {                       // stored as JSON text; archived as an object again
+                    try {
+                        row.set("details", Json.MAPPER.readTree(d.asText()));
+                    } catch (IOException ignored) {
+                        // not JSON: keep the text as it is
+                    }
+                }
+                w.write(row.toString());
+                w.write('\n');
+                n++;
+            }
+            w.flush();
+            gz.finish();
+        }
+        try (FileChannel c = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
+            c.force(true);
+        }
+        return n;
+    }
+
+    private record Verified(long lines, String sha256) {}
+
+    /** Read the whole file back through gzip (proves it is complete) and hash it. */
+    private static Verified verify(Path f) throws IOException {
+        MessageDigest sha;
+        try {
+            sha = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        long lines = 0;
+        try (InputStream raw = new DigestInputStream(Files.newInputStream(f), sha);
+             BufferedReader r = new BufferedReader(new InputStreamReader(new GZIPInputStream(raw, 1 << 16), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) if (!line.isBlank()) lines++;
+            raw.transferTo(OutputStream.nullOutputStream());              // hash any bytes after the gzip end too
+        }
+        return new Verified(lines, HexFormat.of().formatHex(sha.digest()));
+    }
+
+    /** Delete exactly the archived ids from ClickHouse, check they are gone, mark the manifest done. */
+    private void removeFromClickHouse(ObjectNode m, Path manifest) throws IOException {
+        Map<String, String> p = Map.of("c", m.get("client_id").asText(), "day", m.get("day").asText(), "b", m.get("batch").asText());
+        ch.query("DELETE FROM " + ClickHouseSink.TABLE + " WHERE " + DAY_RANGE + IN_BATCH, p);
+        long left = Long.parseLong(ch.query("SELECT count() FROM " + ClickHouseSink.TABLE + " WHERE " + DAY_RANGE + IN_BATCH, p).strip());
+        if (left != 0) throw new IOException("archive: " + left + " archived rows still in ClickHouse for " + m.get("client_id").asText() + " " + m.get("day").asText());
+        m.put("status", "done");
+        m.put("removed_from_clickhouse_at", clock.instant().toString());
+        writeManifest(manifest, m);
+        ch.query("DELETE FROM " + BATCHES + " WHERE batch = {b:String}", p);
+    }
+
+    /** After a crash: drop half-written files, finish deletes that were cut off. Returns how many were finished. */
+    private int cleanUpAndResume() throws IOException {
+        int resumed = 0;
+        for (Path f : archiveFiles()) {
+            String name = f.getFileName().toString();
+            if (name.endsWith(".tmp")) {
+                Files.deleteIfExists(f);
+            } else if (name.endsWith(".ndjson.gz") && !Files.exists(manifestOf(f))) {
+                LOG.warn("archive: {} has no manifest (stopped while writing); removing it, its rows are still in ClickHouse", f);
+                Files.delete(f);
+            } else if (name.endsWith(".json")) {
+                ObjectNode m = (ObjectNode) Json.MAPPER.readTree(f.toFile());
+                if ("written".equals(m.path("status").asText())) {
+                    LOG.info("archive: finishing {} (stopped before its rows were removed from ClickHouse)", f.getFileName());
+                    removeFromClickHouse(m, f);
+                    resumed++;
+                }
+            }
+        }
+        return resumed;
+    }
+
+    /** Remove archive files (and manifests) for days before {@code oldest}. */
+    private int prune(LocalDate oldest) throws IOException {
+        int n = 0;
+        for (Path f : archiveFiles()) {
+            Matcher mt = NAME.matcher(f.getFileName().toString());
+            if (mt.matches() && LocalDate.parse(mt.group(1)).isBefore(oldest)) {
+                Files.delete(f);
+                if (f.getFileName().toString().endsWith(".ndjson.gz")) n++;
+            }
+        }
+        return n;
+    }
+
+    private List<Path> archiveFiles() throws IOException {
+        if (!Files.isDirectory(dir)) return List.of();
+        try (Stream<Path> s = Files.walk(dir)) {
+            return s.filter(Files::isRegularFile).filter(f -> NAME.matcher(f.getFileName().toString()).matches()).sorted().toList();
+        }
+    }
+
+    private static Path manifestOf(Path gz) {
+        String n = gz.getFileName().toString();
+        return gz.resolveSibling(n.substring(0, n.length() - ".ndjson.gz".length()) + ".json");
+    }
+
+    private static void writeManifest(Path manifest, ObjectNode m) throws IOException {
+        Path tmp = manifest.resolveSibling(manifest.getFileName() + ".tmp");
+        try (FileChannel c = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            c.write(java.nio.ByteBuffer.wrap((Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(m) + "\n").getBytes(StandardCharsets.UTF_8)));
+            c.force(true);
+        }
+        Files.move(tmp, manifest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        syncDir(manifest.getParent());
+    }
+
+    private static void syncDir(Path d) {
+        try (FileChannel c = FileChannel.open(d, StandardOpenOption.READ)) {
+            c.force(true);
+        } catch (IOException | UnsupportedOperationException e) {
+            // Windows can't open a folder this way; the rename itself is still atomic there
+        }
+    }
+}

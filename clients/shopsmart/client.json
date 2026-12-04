@@ -1,0 +1,11 @@
+{
+  "config_version": 1,
+  "client_id": "shopsmart",
+  "name": "ShopSmart",
+  "industry": "ecommerce",
+  "template": "ecommerce",
+  "description": "An Indian e-commerce website",
+  "principal_label": { "singular": "Customer", "plural": "Customers" },
+  "database": { "kind": "supabase", "env_prefix": "SHOP_" },
+  "logs": { "source": "guardrail_tables" }
+}

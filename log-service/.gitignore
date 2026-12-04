@@ -1,0 +1,8 @@
+# build output
+target/
+# local data: queued samples, written logs (may hold personal data)
+data/
+# real client keys live only on the machine
+config/clients.json
+.env
+*.log

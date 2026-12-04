@@ -1,0 +1,11 @@
+{
+  "config_version": 1,
+  "client_id": "clinic",
+  "name": "CityClinic",
+  "industry": "healthcare",
+  "template": "healthcare",
+  "description": "A made-up clinic for testing (test-apps/clinic)",
+  "principal_label": { "singular": "Patient", "plural": "Patients" },
+  "database": { "kind": "postgres", "env_prefix": "CLINIC_" },
+  "logs": { "source": "log_service" }
+}

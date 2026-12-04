@@ -1,0 +1,26 @@
+{
+  "config_version": 1,
+  "principal": {
+    "table": "patients", "id": "id",
+    "name": "full_name", "email": "email", "phone": "mobile",
+    "created_at": "created_at"
+  },
+  "erasure": {
+    "requested_at": "deletion_requested_at",
+    "erased_at": "erased_at",
+    "marketing_column": "sms_reminders_opt_in"
+  },
+  "linked": [
+    { "table": "appointments", "via": "patient_id", "label": "Appointments", "on_erasure": "keep", "hold": "M1" },
+    { "table": "lab_results",  "via": "patient_id", "label": "Lab results",  "on_erasure": "keep", "hold": "M1" },
+    { "table": "invoices",     "via": "patient_id", "label": "Invoices",     "on_erasure": "keep", "hold": "L1" }
+  ],
+  "sessions": {
+    "table": "patient_logins", "via": "patient_id",
+    "revoked": "revoked", "expires_at": "expires_at", "created_at": "created_at"
+  },
+  "activity_signals": [
+    { "table": "patient_logins", "via": "patient_id", "time": "created_at", "label": "Sign-in" },
+    { "table": "appointments",   "via": "patient_id", "time": "created_at", "label": "Appointment" }
+  ]
+}

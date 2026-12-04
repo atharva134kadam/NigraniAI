@@ -1,0 +1,41 @@
+{
+  "config_version": 1,
+  "_about": "ShopSmart's Spring Boot services log JSON with ECS-style field names. This maps them to the NigraniAI Log Format (docs/log-format.md). Anything not listed and not already a NigraniAI field is kept in details.",
+  "fields": {
+    "@timestamp": "logged_at",
+    "log.level": "level",
+    "service.name": "service",
+    "event.category": "kind",
+    "event.action": "event",
+    "trace.id": "trace_id",
+    "http.request.method": "http_method",
+    "url.path": "route",
+    "http.response.status_code": "http_status",
+    "event.duration_ms": "duration_ms",
+    "user.type": "actor_type",
+    "user.ref": "actor_ref",
+    "data.category": "data_category",
+    "data.purpose": "purpose",
+    "consent.status": "consent_status",
+    "event.severity": "severity",
+    "risk.indicators": "risk_indicators",
+    "demo.flag": "is_demo",
+    "demo.scenario": "scenario",
+    "message": "message",
+    "log.file": "source_file",
+    "log.line": "line_no",
+    "labels": "details"
+  },
+  "defaults": {
+    "kind": "system"
+  },
+  "level_map": {
+    "warning": "WARN",
+    "warn": "WARN",
+    "info": "INFO",
+    "debug": "INFO",
+    "error": "ERROR"
+  },
+  "value_map": {},
+  "timezone": "UTC"
+}

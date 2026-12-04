@@ -1,0 +1,17 @@
+{
+ "attention": [],
+ "counts": {
+  "no_activity": 1,
+  "notify": 0,
+  "ok": 7,
+  "overdue": 0
+ },
+ "customers": 8,
+ "next": {
+  "erase_at": "2029-10-11T19:54:19.303122+00:00",
+  "id": "1",
+  "last_activity": "2026-10-12T19:54:19.303122+00:00",
+  "notify_at": "2029-10-09T19:54:19.303122+00:00",
+  "status": "ok"
+ }
+}
