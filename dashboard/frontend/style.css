@@ -2221,3 +2221,9 @@ td .an-gauge{display:inline-block;width:70px;vertical-align:middle;margin-right:
   .purpose-row > *,.retention-row > *{width:100%}
   .review-summary{grid-template-columns:1fr}
 }
+/* Setup: the page shown after activating (one column; long .env lines wrap) */
+.setup-done{display:grid;gap:14px}
+.setup-done .panel{padding:14px 16px}
+.setup-done h3{margin:0 0 6px;font-size:14px}
+.setup-done .panel.ok{border-color:var(--ok)}
+.setup-done pre{white-space:pre-wrap;word-break:break-all;background:var(--surface-2);padding:10px 12px;border-radius:8px;font-size:12.5px}

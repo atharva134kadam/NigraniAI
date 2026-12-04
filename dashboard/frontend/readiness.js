@@ -51,7 +51,7 @@ const Readiness = (() => {
     const s = await Breach.summary(), ctx = await Breach.context();
     if (!s || !ctx) return { score: null, why: "Breach Response didn't answer." };
     const c = ctx.clocks_hours || {}, out = [];
-    out.push(!s.contactMissing ? f("ok", `A contact person is set for ${term("plural", {lower: true})} notices.`, "Rule 7(1)(e)") : f("bad", "No contact person is set for breach notices.", "Rule 7(1)(e)", "Add one in Breach Response → Detectors & settings, or in Workspace settings → Company profile."));
+    out.push(!s.contactMissing ? f("ok", `A contact person is set for ${term("singular", {lower: true})} notices.`, "Rule 7(1)(e)") : f("bad", "No contact person is set for breach notices.", "Rule 7(1)(e)", "Add one in Breach Response → Detectors & settings, or in Workspace settings → Company profile."));
     out.push(!s.overdue ? f("ok", "No breach notification is overdue.", "Rule 7(1)–(2)") : f("bad", `${s.overdue} breach notification deadline(s) are overdue.`, "Rule 7(2)(b) · 72 hours", "Open the incident and send the notice, or record that it was sent."));
     out.push((c.board_report_hours || 99) <= 72 ? f("ok", `The Board's detailed report is due within ${c.board_report_hours} h.`, "Rule 7(2)(b)") : f("bad", `The Board report clock is ${c.board_report_hours} h, longer than the 72 h the Rules allow.`, "Rule 7(2)(b)", "Set it to 72 hours or less."));
     out.push((c.cert_in_hours || 99) <= 6 ? f("ok", "CERT-In reporting is set to 6 hours.", "CERT-In Directions 2022") : f("warn", `CERT-In reporting is set to ${c.cert_in_hours} h; the Directions require 6 h.`, "CERT-In Directions 2022", "Set the CERT-In clock to 6 hours."));
@@ -59,7 +59,7 @@ const Readiness = (() => {
     return { score, findings: out };
   }
   async function consent(w) {
-    if (!w.shop) return { score: null, why: `Connect your ${term("plural", {lower: true})} database to assess consent.` };
+    if (!w.shop) return { score: null, why: `Connect your ${term("singular", {lower: true})} database to assess consent.` };
     if (!can("consent:ReadFindings")) return { score: null, why: "Needs permission to read Consent & Purpose." };
     const s = await Consent.summary().catch(() => null);
     if (!s || !s.customers) return { score: null, why: `No ${term("plural", {lower: true})} found yet. Map your tables in Consent & Purpose → Data inventory.` };
@@ -74,7 +74,7 @@ const Readiness = (() => {
     return { score: 60 * ratio + 40 * clamp(1 - s.high / 5) * (s.issues > 20 ? 0.7 : 1), findings: out };
   }
   async function retention(w) {
-    if (!w.shop) return { score: null, why: `Connect your ${term("plural", {lower: true})} database to assess retention.` };
+    if (!w.shop) return { score: null, why: `Connect your ${term("singular", {lower: true})} database to assess retention.` };
     if (!can("retention:ReadSchedule")) return { score: null, why: "Needs permission to read Retention." };
     const s = await Retention.summary().catch(() => null);
     if (!s) return { score: null, why: "Retention didn't answer." };

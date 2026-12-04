@@ -12,7 +12,7 @@ const AI = (() => {
 
   const SOURCES = {
     logs: { label: "Logs", desc: "7-day log activity, errors, HTTP status, services", get: () => Dashboard.context(), need: "telemetry:ReadLogs" },
-    consent: { label: "Consent", desc: `Policy, rules, issues, ${term("singular", {lower: true})} consent status`, get: () => Consent.context(), need: "consent:ReadFindings" },
+    consent: { label: "Consent", get desc() { return `Policy, rules, issues, ${term("singular", {lower: true})} consent status`; }, get: () => Consent.context(), need: "consent:ReadFindings" },
     retention: { label: "Retention", desc: "Schedule, deadlines, erasure requests, inactivity", get: () => Retention.context(), need: "retention:ReadSchedule" },
     breach: { label: "Breach", desc: "Detectors, signals, incidents and their clocks", get: () => Breach.context(), need: "breach:ReadSignals" },
     evidence: { label: "Evidence", desc: "Record integrity, the chain, seals, evidence packs, log retention", get: () => Evidence.context(), need: ["readiness:Read", "readiness:VerifyIntegrity", "readiness:ExportEvidence"] },
@@ -31,7 +31,7 @@ const AI = (() => {
     Investigate: [
       ["Which services produce the most errors, and when did they spike?", "logs"],
       ["Are any of the open breach signals a real personal data breach?", "breach"],
-      [`Which ${term("plural", {lower: true})} have the most consent findings, and what rules do they break?`, "consent"],
+      ["Which {plural} have the most consent findings, and what rules do they break?", "consent"],
       ["Why are 26 log lines flagged for personal data?", "logs"],
     ],
     Fix: [
@@ -118,7 +118,7 @@ const AI = (() => {
       <p>Answers use the live data in this dashboard: logs, consent, retention and breaches. Ask the assistant to explain, investigate, fix or prevent.</p>
       ${st && !st.configured ? `<div class="cp-warn"><b>The AI isn't configured.</b><span>Add GROK_API_KEY to .env and restart the consent service.</span></div>` : ""}
       <div class="ai-cats" role="tablist">${Object.keys(PROMPTS).map((k) => `<button role="tab" class="${A.cat === k ? "on" : ""}" aria-selected="${A.cat === k}" data-cat="${k}"><span aria-hidden="true">${CAT_ICON[k]}</span>${k}</button>`).join("")}</div>
-      <div class="ai-prompts">${PROMPTS[A.cat].map(([q, src]) => `<button class="ai-prompt" data-q="${esc(q)}"><b>${esc(q)}</b><span>${src === "all" ? "Uses every section" : `Uses ${esc(SOURCES[src].label)}`}</span></button>`).join("")}</div>
+      <div class="ai-prompts">${PROMPTS[A.cat].map(([q, src]) => [q.replace("{plural}", term("plural", {lower: true})), src]).map(([q, src]) => `<button class="ai-prompt" data-q="${esc(q)}"><b>${esc(q)}</b><span>${src === "all" ? "Uses every section" : `Uses ${esc(SOURCES[src].label)}`}</span></button>`).join("")}</div>
     </div>`;
   }
   function msgHtml(m, i) {

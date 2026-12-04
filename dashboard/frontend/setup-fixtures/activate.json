@@ -1,5 +1,11 @@
 {
   "activated": true,
-  "client_dir": "../clients/cityclinic",
-  "version": 1
+  "client_dir": "clients/cityclinic",
+  "version": 1,
+  "env_lines": [
+    "NIGRANI_CLIENT_DIR=../clients/cityclinic",
+    "SHOP_DB_KIND=postgres",
+    "SHOP_DB_URL=<the read-only connection URL you tested>"
+  ],
+  "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."
 }

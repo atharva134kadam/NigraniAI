@@ -4772,7 +4772,12 @@ def setup_state():
     d = _setup_json("draft.json")
     if not d:
         return {"step": 0, "client": {}, "entity_map": {}, "consent": {}, "policy": {}, "retention": {}, "log_mapping": {}, "done": False}
-    return {**{k: v for k, v in d.items() if k != "activated"}, "done": bool(d.get("activated"))}
+    out = {k: v for k, v in d.items() if k not in ("activated", "saved_by")}
+    out["discover"] = _setup_json("discover.json")          # table and column names only, for resuming
+    out["done"] = bool(d.get("activated"))
+    if d.get("activated"):
+        out["activated"] = {"at": d["activated"]["at"], "client_dir": f"clients/{Path(d['activated']['client_dir']).name}"}
+    return out
 
 
 def setup_check(draft):

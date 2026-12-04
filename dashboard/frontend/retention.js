@@ -347,16 +347,13 @@ const Retention = (() => {
     const counts = { all: reqs.length }; for (const k of Object.keys(ER_STATUS)) counts[k] = reqs.filter((x) => x.status === k).length;
     const shown = S.erFilter === "all" ? reqs : reqs.filter((x) => x.status === S.erFilter);
     const mark = (v) => (v === null || v === undefined ? `<span class="muted" title="Not checked">–</span>` : v ? `<span class="rt-yes" title="Done">✓</span>` : `<span class="rt-no" title="Not done">✗</span>`);
-    // Use dynamic labels from server (S.erasure?.labels) or fall back to STEPS keys
+    // Today's wording for the keys every client has; any other key (from the client's entity map) uses the
+    // server's label, e.g. "Lab results: 2".
     const labels = S.erasure?.labels || {};
-    const remain = (x) => {
-      const r = x.remaining || {};
-      const parts = [];
-      for (const [key, val] of Object.entries(r)) {
-        if (val) parts.push(plural(val, labels[key]?.toLowerCase() || key.replace(/_/g, " "), labels[key] || key));
-      }
-      return parts.join(", ") || "Nothing";
-    };
+    const KNOWN = { addresses: (n) => plural(n, "address", "addresses"), wishlist: (n) => plural(n, "wishlist item"),
+                    active_sessions: (n) => plural(n, "active session"), reviews: (n) => plural(n, "review") + " kept" };
+    const remain = (x) => Object.entries(x.remaining || {}).filter(([, n]) => n)
+      .map(([key, n]) => (KNOWN[key] ? KNOWN[key](n) : `${labels[key] || key.replace(/_/g, " ")}: ${num(n)}`)).join(", ") || "Nothing";
     const iz = S.inactivity, att = iz?.attention || [];
     return `
       <section class="panel cp-cpanel" aria-labelledby="rtEr">

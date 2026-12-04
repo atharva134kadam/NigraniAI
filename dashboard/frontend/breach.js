@@ -535,7 +535,7 @@ Under Rule 7(2)(b) of the Digital Personal Data Protection Rules, 2025.${i.oblig
    ${need(i.remedial, "remedial measures")}
 
 (vi) Intimations given to affected Data Principals
-   ${pn?.done_at ? `Sent ${ist(pn.done_at)}${pn.count != null ? ` to ${num(pn.count)} Data Principals` : ""}${i.principal_note ? ` via ${i.principal_note}` : ""}.` : need("", `${term("plural")} notices (mark them as sent)`)}
+   ${pn?.done_at ? `Sent ${ist(pn.done_at)}${pn.count != null ? ` to ${num(pn.count)} Data Principals` : ""}${i.principal_note ? ` via ${i.principal_note}` : ""}.` : need("", `${term("singular", {lower: true})} notices (mark them as sent)`)}
 ${i.signals.length ? `\nEvidence: ${i.signals.map((s) => `${s.detector_name || s.detector} (${s.group || "all"}, ${s.events} log events, ${ist(s.start)} to ${ist(s.end)})`).join("; ")}.\n` : ""}
 Contact: ${contact}
 Date: ${today} (IST)`;

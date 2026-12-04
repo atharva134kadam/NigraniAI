@@ -34,7 +34,8 @@ let CLIENT = null;
 async function loadClient() {
   try {
     const base = ((window.COMPLIANCE_CONFIG || {}).CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
-    const r = await fetch(`${base}/api/client`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` } });
+    const r = await fetch(`${base}/api/client`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` },
+                                                  signal: AbortSignal.timeout(3000) });   // a slow server never holds the page
     if (r.ok) CLIENT = await r.json();
   } catch {}
   CLIENT ||= { name: "ShopSmart", principal_label: { singular: "Customer", plural: "Customers" } };
@@ -106,24 +107,18 @@ async function rest(path, params = {}) {
 }
 
 /* ---------- Theme ---------- */
-function setTheme(t, fromPref = false) {
+// The sidebar buttons ([data-theme-set]) are bound here; the account menu's Light / Dark / Auto
+// ([data-theme-pref]) is handled by account.js, which turns Auto into light or dark.
+function setTheme(t) {
   document.documentElement.dataset.theme = t;
-  if (!fromPref) { try { localStorage.setItem("theme", t); } catch {} }
-  document.querySelectorAll("[data-theme-set], [data-theme-pref]").forEach((b) => {
-    const val = b.dataset.themeSet || b.dataset.themePref;
-    const on = val === t;
+  try { localStorage.setItem("theme", t); } catch {}
+  document.querySelectorAll("[data-theme-set]").forEach((b) => {
+    const on = b.dataset.themeSet === t;
     b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
   });
 }
-// Event delegation: works for dynamically created buttons (account menu)
-document.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-theme-set], [data-theme-pref]");
-  if (btn) setTheme(btn.dataset.themeSet || btn.dataset.themePref);
-});
-// Load saved theme (from localStorage or account preferences)
-let saved;
-try { saved = localStorage.getItem("theme"); } catch { saved = null; }
-setTheme(saved || document.documentElement.dataset.theme || "light");
+document.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => setTheme(b.dataset.themeSet)));
+setTheme(document.documentElement.dataset.theme || "light");
 
 /* ---------- Auth (Supabase GoTrue) ---------- */
 const LS_KEY = "comp_session";

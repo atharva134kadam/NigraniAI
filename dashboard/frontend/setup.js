@@ -1,7 +1,10 @@
-/* Setup — onboarding wizard for any client.
-   Steps: Company → Connect DB → Discover → Your Users → Linked Data → Consent →
-   Purposes & Retention → Logs → Review & Activate.
-   Mock mode: ?mock=setup loads fixtures from setup-fixtures/. */
+/* Setup — onboarding wizard for any client (root user only; the server checks every call).
+   Steps: Company → Connect database → Discover → Your users → Linked data → Consent →
+   Purposes & retention → Logs → Review & activate. The draft is saved after every step
+   (PUT /api/setup/draft) and a refresh resumes it (GET /api/setup/state).
+   Database settings stay in this page's memory only: they are sent with test-db and discover,
+   never saved in the draft. Activation shows the .env lines to add instead.
+   Mock mode: ?mock=setup answers from setup-fixtures/ (no server needed). */
 const Setup = (() => {
   const BASE = ((window.COMPLIANCE_CONFIG || {}).CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
   const $ = (id) => document.getElementById(id);
@@ -10,37 +13,35 @@ const Setup = (() => {
 
   const STEPS = [
     { id: "company", title: "Company", icon: "i-shield" },
-    { id: "connect", title: "Connect Database", icon: "i-server" },
+    { id: "connect", title: "Connect database", icon: "i-server" },
     { id: "discover", title: "Discover", icon: "i-pulse" },
-    { id: "users", title: "Your Users", icon: "i-users" },
-    { id: "linked", title: "Linked Data", icon: "i-map" },
+    { id: "users", title: "Your users", icon: "i-users" },
+    { id: "linked", title: "Linked data", icon: "i-map" },
     { id: "consent", title: "Consent", icon: "i-consent" },
-    { id: "retention", title: "Purposes & Retention", icon: "i-retention" },
+    { id: "retention", title: "Purposes & retention", icon: "i-retention" },
     { id: "logs", title: "Logs", icon: "i-logs" },
-    { id: "review", title: "Review & Activate", icon: "i-key" },
+    { id: "review", title: "Review & activate", icon: "i-key" },
   ];
+  // [field name sent to the server, label, placeholder, input type]
+  const DB_KINDS = [
+    { value: "supabase", label: "Supabase", fields: [["supabase_url", "Project URL", "https://<project>.supabase.co", "url"], ["service_key", "Read-only key", "", "password"]] },
+    { value: "postgres", label: "PostgreSQL", fields: [["url", "Connection URL", "postgresql://user:password@host:5432/database", "password"]] },
+    { value: "mysql", label: "MySQL", fields: [["url", "Connection URL", "mysql://user:password@host:3306/database", "password"]] },
+  ];
+  const UNITS = ["days", "months", "years"];
+  const EMPTY = () => ({ client: { principal_label: {}, database: {}, logs: {} }, entity_map: { linked: [], erasure: {} }, consent: {},
+                         policy: {}, retention: {}, log_mapping: { fields: {}, level_map: {} } });
 
   const S = {
-    step: 0,
-    draft: { client: {}, entity_map: {}, policy: {}, retention: {}, log_mapping: {} },
-    templates: [],
-    discover: null,
-    busy: false,
-    error: "",
-    mockFixtures: {},
+    step: 0, draft: EMPTY(), templates: [], discover: null, busy: false, bound: false,
+    conn: null,          // {kind, ...fields}: this page's memory only, never saved
+    readOnly: null,      // the last connection test said read-only
+    baseline: null, problems: [], activated: null, mockFixtures: {},
   };
 
-  const DB_KINDS = [
-    { value: "supabase", label: "Supabase (PostgreSQL)", fields: ["SUPABASE_URL", "SUPABASE_SERVICE_KEY"] },
-    { value: "postgres", label: "PostgreSQL", fields: ["DB_URL"] },
-    { value: "mysql", label: "MySQL", fields: ["DB_URL"] },
-  ];
-
-  /* ---------- Mock fixtures ---------- */
+  /* ---------- API (real or mock) ---------- */
   async function loadFixtures() {
-    if (!MOCK) return;
-    const names = ["state", "test-db", "discover", "templates", "draft", "activate", "log-status"];
-    for (const n of names) {
+    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status"]) {
       try {
         const r = await fetch(`setup-fixtures/${n}.json`, { cache: "no-store" });
         if (r.ok) S.mockFixtures[n] = await r.json();
@@ -48,502 +49,505 @@ const Setup = (() => {
     }
   }
 
-  /* ---------- API (real or mock) ---------- */
-  async function api(method, path, body) {
+  async function api(method, path, body, retried = false) {
     if (MOCK) {
-      const key = path.split("/").pop().replace(/^setup\//, "");
-      const fixture = S.mockFixtures[key];
-      if (!fixture) throw new Error(`No mock fixture for ${key}`);
+      const fixture = S.mockFixtures[path.split("/").pop()];
+      if (!fixture) throw new Error(`No mock fixture for ${path}`);
       await new Promise((r) => setTimeout(r, 300));
       if (fixture.error) throw new Error(fixture.error);
-      return fixture;
+      return JSON.parse(JSON.stringify(fixture));
     }
-    const url = `${BASE}/api/setup${path}`;
     const headers = { Authorization: `Bearer ${session?.access_token || ""}` };
     if (body) headers["Content-Type"] = "application/json";
-    const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    if (r.status === 401 && session?.refresh_token) { await refreshSession(); return api(method, path, body); }
+    const r = await fetch(`${BASE}/api/setup${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401 && session?.refresh_token && !retried) {     // retry once with a fresh token
+      await refreshSession();
+      return api(method, path, body, true);
+    }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status, body: j });
     return j;
   }
 
+  /* ---------- the saved draft <-> this page ---------- */
+  // The server stores the contract's shapes (Shared contracts C2, C3); the fixtures and older drafts may
+  // use the wizard's first names, so both are read.
+  function fromState(st) {
+    const d = EMPTY();
+    const c = st.client || {};
+    d.client = {
+      name: c.name || "", template: c.template || "", industry: c.industry || "", description: c.description || "",
+      principal_label: c.principal_label || { singular: c.singular || "", plural: c.plural || "" },
+      database: { kind: c.database?.kind || c.db_kind || "", env_prefix: c.database?.env_prefix || "SHOP_" },
+      logs: { source: c.logs?.source || st.log_mapping?.source || "guardrail_tables" },
+    };
+    const em = st.entity_map || {};
+    const er = em.erasure || {};
+    d.entity_map = { principal: em.principal || null, linked: em.linked || [], sessions: em.sessions || null, activity_signals: em.activity_signals || [],
+                     erasure: { requested_at: er.requested_at || er.deletion_requested_at, erased_at: er.erased_at,
+                                marketing_column: er.marketing_column || er.marketing_opt_in, anonymised_name: er.anonymised_name } };
+    d.consent = { notice_version: st.consent?.notice_version || er.notice_version, consented_at: st.consent?.consented_at || er.consented_at };
+    d.policy = st.policy || {};
+    d.retention = st.retention || {};
+    d.log_mapping = { fields: st.log_mapping?.fields || {}, level_map: st.log_mapping?.level_map || {}, defaults: st.log_mapping?.defaults || {} };
+    return d;
+  }
+
+  const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+
+  async function saveDraft() {
+    const d = S.draft;
+    const res = await api("PUT", "/draft", { ...d, step: Math.min(S.step + 1, STEPS.length - 1), consent: clean(d.consent),   // resume on the next step
+                                             entity_map: { ...d.entity_map, erasure: clean(d.entity_map.erasure) } });
+    S.baseline = res.baseline || null;
+    S.problems = res.problems || [];
+  }
+
+  const tpl = () => S.templates.find((t) => t.id === S.draft.client.template);
+  const table = (name) => S.discover?.tables?.find((t) => t.name === name);
+  const cols = (name) => table(name)?.columns || [];
+  const has = (name, col) => cols(name).some((c) => c.name === col);
+  const guess = (name, rx) => cols(name).find((c) => rx.test(c.name))?.name || "";
+  const titleOf = (t) => t.replace(/[_-]+/g, " ").replace(/^\w/, (x) => x.toUpperCase());
+  const plural = () => S.draft.client.principal_label?.plural || "Users";
+  const singular = () => S.draft.client.principal_label?.singular || "Person";
+
   /* ---------- Render ---------- */
   function render() {
     const el = $("setupBody");
     if (!el) return;
+    if (S.activated) return renderActivated(el);
     el.innerHTML = `
       <div class="setup-shell">
         <header class="setup-head">
           <div class="setup-progress" role="progressbar" aria-valuenow="${S.step + 1}" aria-valuemin="1" aria-valuemax="${STEPS.length}" aria-label="Setup progress">
             ${STEPS.map((s, i) => `
-              <div class="setup-step${i === S.step ? " active" : ""}${i < S.step ? " done" : ""}" data-step="${i}">
+              <div class="setup-step${i === S.step ? " active" : ""}${i < S.step ? " done" : ""}">
                 <span class="setup-step-num">${i + 1}</span>
                 <span class="setup-step-title">${esc(s.title)}</span>
                 <svg class="setup-step-icon"><use href="#${s.icon}"/></svg>
-              </div>
-            `).join("")}
+              </div>`).join("")}
           </div>
-          <h2>Setup ${esc(CLIENT?.name || "your dashboard")}</h2>
+          <h2>Set up a client${S.draft.client.name ? `: ${esc(S.draft.client.name)}` : ""}${MOCK ? ' <span class="cp-tag">demo data</span>' : ""}</h2>
         </header>
-        <div class="setup-content">
-          <div id="stepBody" class="panel setup-body"></div>
-        </div>
+        <div class="setup-content"><div id="stepBody" class="panel setup-body"></div></div>
         <footer class="setup-foot">
           <div id="stepError" class="setup-error" role="alert" hidden></div>
           <div class="setup-actions">
-            <button id="btnBack" class="btn ghost" ${S.step === 0 ? "disabled" : ""} onclick="Setup.back()">Back</button>
-            <button id="btnNext" class="btn primary" onclick="Setup.next()">${S.step === STEPS.length - 1 ? "Activate" : "Next"}</button>
+            <button type="button" id="btnBack" class="btn ghost" data-act="back" ${S.step === 0 ? "disabled" : ""}>Back</button>
+            <button type="button" id="btnNext" class="btn primary" data-act="next">${S.step === STEPS.length - 1 ? "Activate" : "Next"}</button>
           </div>
         </footer>
       </div>`;
-    renderStep();
-  }
-
-  function renderStep() {
-    const body = $("stepBody");
-    const errEl = $("stepError");
-    errEl.hidden = true; errEl.textContent = "";
-    if (!body) return;
-    const step = STEPS[S.step];
-    body.innerHTML = steps[step.id]();
-    afterRender(step.id);
+    const id = STEPS[S.step].id;
+    $("stepBody").innerHTML = steps[id]();
+    if (id === "connect") renderDbFields($("dbKind").value);
+    if (id === "discover" && !S.discover) runDiscover();
   }
 
   function showError(msg) {
-    const errEl = $("stepError");
-    errEl.textContent = msg;
-    errEl.hidden = false;
+    const e = $("stepError");
+    if (!e) return;
+    e.textContent = msg || "";
+    e.hidden = !msg;
   }
 
   function setBusy(b) {
     S.busy = b;
-    const btnNext = $("btnNext");
-    const btnBack = $("btnBack");
-    if (btnNext) { btnNext.disabled = b; if (b) btnNext.classList.add("loading"); else btnNext.classList.remove("loading"); }
-    if (btnBack) btnBack.disabled = b || S.step === 0;
+    for (const id of ["btnNext", "btnBack"]) {
+      const btn = $(id);
+      if (btn) { btn.disabled = b || (id === "btnBack" && S.step === 0); btn.classList.toggle("loading", b && id === "btnNext"); }
+    }
   }
 
   function toast(msg, ok) { const t = document.createElement("div"); t.className = `ttoast ${ok ? "ok" : ""}`; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3000); }
 
-  /* ---------- Step renderers ---------- */
-  const steps = {
-    company: () => `
-      <form id="companyForm">
-        <div class="field"><label>Company name</label><input type="text" name="name" value="${esc(S.draft.client.name || "")}" required maxlength="120" autocomplete="organization"></div>
-        <div class="field"><label>Industry template</label>
-          <select name="template" required>
-            <option value="">Select…</option>
-            ${S.templates.map(t => `<option value="${esc(t.id)}" ${S.draft.client.template === t.id ? "selected" : ""}>${esc(t.name)} — ${esc(t.description)}</option>`).join("")}
-          </select>
-        </div>
-        <fieldset class="field">
-          <legend>What do you call your data principals?</legend>
-          <div class="two-col">
-            <label><span>Singular</span><input type="text" name="singular" value="${esc(S.draft.client.singular || "")}" required maxlength="40" placeholder="Customer / Patient / User" autocomplete="off"></label>
-            <label><span>Plural</span><input type="text" name="plural" value="${esc(S.draft.client.plural || "")}" required maxlength="40" placeholder="Customers / Patients / Users" autocomplete="off"></label>
-          </div>
-          <p class="muted">Used everywhere in the dashboard (e.g. "Customer #123", "Patients past deadline").</p>
-        </fieldset>
-      </form>`,
+  const select = (name, options, value, { required = false, none = "Select…" } = {}) =>
+    `<select name="${name}" ${required ? "required" : ""}><option value="">${esc(none)}</option>${options.map((o) =>
+      `<option value="${esc(o)}" ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
 
-    connect: () => `
-      <form id="connectForm">
-        <div class="field"><label>Database kind</label>
-          <select name="kind" id="dbKind" required>
-            <option value="">Select…</option>
-            ${DB_KINDS.map(k => `<option value="${k.value}" ${S.draft.client.db_kind === k.value ? "selected" : ""}>${k.label}</option>`).join("")}
-          </select>
-        </div>
-        <div id="dbFields" class="setup-fields"></div>
+  /* ---------- Steps ---------- */
+  const steps = {
+    company: () => {
+      const c = S.draft.client;
+      return `<form id="companyForm" class="setup-fields">
+        <div class="field"><label>Company name</label><input type="text" name="name" value="${esc(c.name)}" required maxlength="120" autocomplete="organization"></div>
+        <div class="field"><label>Industry template</label>
+          <select name="template" id="tplPick" required><option value="">Select…</option>
+            ${S.templates.map((t) => `<option value="${esc(t.id)}" ${c.template === t.id ? "selected" : ""}>${esc(t.name)} — ${esc(t.description)}</option>`).join("")}
+          </select></div>
+        <fieldset class="field"><legend>What do you call the people whose data you hold?</legend>
+          <div class="two-col">
+            <label><span>Singular</span><input type="text" name="singular" value="${esc(c.principal_label?.singular)}" required maxlength="40" placeholder="Customer / Patient / Student" autocomplete="off"></label>
+            <label><span>Plural</span><input type="text" name="plural" value="${esc(c.principal_label?.plural)}" required maxlength="40" placeholder="Customers / Patients / Students" autocomplete="off"></label>
+          </div>
+          <p class="muted">Used across the dashboard, e.g. "Patient #123".</p>
+        </fieldset>
+      </form>`;
+    },
+
+    connect: () => `<form id="connectForm" class="setup-fields" autocomplete="off">
+        <p class="muted">Use a <b>read-only</b> database user. These settings stay in this page only: they are not saved, and you add them to the new client's <code>.env</code> after activating.</p>
+        <div class="field"><label>Database</label>
+          <select name="kind" id="dbKind" required><option value="">Select…</option>
+            ${DB_KINDS.map((k) => `<option value="${k.value}" ${(S.conn?.kind || S.draft.client.database.kind) === k.value ? "selected" : ""}>${k.label}</option>`).join("")}
+          </select></div>
+        <div id="dbFields"></div>
         <div class="field">
-          <button type="button" class="btn primary" id="testConn" onclick="Setup.testConnection()">Test connection</button>
-          <span id="testResult" class="test-result" hidden></span>
+          <button type="button" class="btn primary" data-act="test">Test connection</button>
+          <span id="testResult" class="test-result${S.readOnly ? " ok" : ""}" ${S.readOnly ? "" : "hidden"}>${S.readOnly ? "✓ Connected, read-only" : ""}</span>
         </div>
         <div id="readOnlyHelp" class="readonly-help" hidden>
-          <h4>Your database user can write</h4>
-          <p>NigraniAI needs a read-only user. Run this SQL for your database kind:</p>
+          <h4>This database user can write</h4>
+          <p>NigraniAI only reads. Create a read-only user with this SQL, then test again with it:</p>
           <pre id="roSql"></pre>
-          <button class="btn ghost" onclick="copyRoSql()">Copy SQL</button>
+          <button type="button" class="btn ghost" data-act="copy-sql">Copy SQL</button>
         </div>
       </form>`,
 
     discover: () => {
       if (!S.discover) return `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Discovering tables and personal data…</p></div>`;
       const d = S.discover;
-      return `
-        <div class="discover-results">
-          <p class="muted">Found <b>${d.tables?.length || 0}</b> tables. Personal columns detected in <b>${d.personal_columns?.length || 0}</b> columns.</p>
+      return `<div class="discover-results">
+          <p class="muted">Found <b>${d.tables?.length || 0}</b> tables and <b>${d.personal_columns?.length || 0}</b> columns that look like personal data (judged from their names; no values are read).
+            <button type="button" class="btn ghost sm" data-act="rediscover">Discover again</button></p>
           <details open><summary>Tables</summary>
-            <ul class="disc-list">${(d.tables || []).map(t => `<li>${esc(t.name)} (${t.columns?.length || 0} columns) ${t.personal ? '<span class="cp-tag warn">Personal data</span>' : ""}</li>`).join("")}</ul>
-          </details>
-          <details><summary>Personal columns (confidence ≥ 65)</summary>
-            <ul class="disc-list">${(d.personal_columns || []).map(c => `<li>${esc(c.table)}.${esc(c.column)} — ${esc(c.kind)} (${c.confidence}%)</li>`).join("")}</ul>
-          </details>
-          <details><summary>Suggested principal table</summary>
-            <p>${d.principal_candidates?.map(p => `<button class="btn ghost sm" data-principal="${esc(p.table)}" onclick="Setup.pickPrincipal('${esc(p.table)}')">${esc(p.table)}</button> (${esc(p.reason)})`).join(" ")}</p>
-          </details>
+            <ul class="disc-list">${(d.tables || []).map((t) => `<li>${esc(t.name)} (${t.columns?.length || 0} columns) ${t.personal ? '<span class="cp-tag warn">Personal data</span>' : ""}</li>`).join("")}</ul></details>
+          <details><summary>Personal columns</summary>
+            <ul class="disc-list">${(d.personal_columns || []).map((c) => `<li>${esc(c.table)}.${esc(c.column)} — ${esc(c.kind)} (${esc(c.confidence)}%)</li>`).join("")}</ul></details>
+          <details open><summary>Where your ${esc(plural().toLowerCase())} probably are (click to choose)</summary>
+            <ul class="disc-list">${(d.principal_candidates || []).map((p) => `<li><button type="button" class="btn ghost sm" data-principal="${esc(p.table)}">${esc(p.table)}</button> ${esc(p.reason)}</li>`).join("")}</ul></details>
         </div>`;
     },
 
     users: () => {
-      const em = S.draft.entity_map;
-      const principal = em.principal || {};
-      const table = principal.table || "";
-      const cols = S.discover?.tables?.find(t => t.name === table)?.columns || [];
-      return `
-        <form id="usersForm">
-          <div class="field"><label>Principal table</label>
-            <select name="principal_table" required>
-              <option value="">Select…</option>
-              ${(S.discover?.tables || []).map(t => `<option value="${esc(t.name)}" ${table === t.name ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
-            </select>
-          </div>
-          <fieldset class="field">
-            <legend>Principal columns (required)</legend>
+      const p = S.draft.entity_map.principal || {};
+      const t = p.table || "";
+      const names = cols(t).map((c) => c.name);
+      const al = p.auth_link || {};
+      return `<form id="usersForm" class="setup-fields">
+          <div class="field"><label>Table holding your ${esc(plural().toLowerCase())}</label>
+            <select name="principal_table" id="principalPick" required><option value="">Select…</option>
+              ${(S.discover?.tables || []).map((x) => `<option value="${esc(x.name)}" ${t === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}
+            </select></div>
+          <fieldset class="field"><legend>Its columns</legend>
             <div class="grid-4">
-              ${["id", "name", "email", "phone", "created_at"].map(f => `
-                <label><span>${f}</span>
-                  <select name="principal_${f}" ${f !== "phone" ? "required" : ""}>
-                    <option value="">Select…</option>
-                    ${cols.map(c => `<option value="${esc(c.name)}" ${principal[f] === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                  </select>
-                </label>
-              `).join("")}
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>Auth link (optional, for sign-up time)</legend>
-            <div class="two-col">
-              <label><span>Auth table</span><input type="text" name="auth_table" value="${esc(principal.auth_link?.table || "")}" placeholder="auth_users"></label>
-              <label><span>Auth id column</span><input type="text" name="auth_id" value="${esc(principal.auth_link?.id || "")}" placeholder="id"></label>
-            </div>
-            <div class="two-col">
-              <label><span>Link column (in principal table)</span><input type="text" name="auth_link_col" value="${esc(principal.auth_link?.column || "")}" placeholder="auth_user_id"></label>
-              <label><span>Auth created_at column</span><input type="text" name="auth_created" value="${esc(principal.auth_link?.created_at || "")}" placeholder="created_at"></label>
-            </div>
-          </fieldset>
+              ${[["id", "Id", true], ["name", "Name", false], ["email", "Email", false], ["phone", "Phone", false], ["created_at", "Created at", false]].map(([f, label, req]) =>
+                `<label><span>${label}</span>${select(`principal_${f}`, names, p[f], { required: req, none: req ? "Select…" : "Not stored" })}</label>`).join("")}
+            </div></fieldset>
+          <fieldset class="field"><legend>Sign-in accounts (optional): when accounts live in a separate table</legend>
+            <div class="grid-2">
+              <label><span>Column in ${esc(t || "this table")} pointing to the account</span>${select("auth_column", names, al.column, { none: "None" })}</label>
+              <label><span>Accounts table</span>${select("auth_table", (S.discover?.tables || []).map((x) => x.name), al.table, { none: "None" })}</label>
+              <label><span>Account id column</span><input type="text" name="auth_id" value="${esc(al.id || "")}" placeholder="id"></label>
+              <label><span>Account created-at column</span><input type="text" name="auth_created" value="${esc(al.created_at || "")}" placeholder="created_at"></label>
+            </div></fieldset>
         </form>`;
     },
 
     linked: () => {
-      const linked = S.draft.entity_map.linked || [];
-      return `
-        <div class="linked-list">
-          <p class="muted">Each table linked to your principal. Choose what happens on erasure.</p>
-          ${linked.map((l, i) => `
-            <div class="panel linked-item" data-idx="${i}">
-              <div class="linked-head">
-                <b>${esc(l.label || l.table)}</b> <span class="muted">(${esc(l.table)})</span>
-              </div>
-              <div class="field">
-                <label>Erasure action</label>
-                <select name="on_erasure" data-idx="${i}" onchange="Setup.updateLinked(${i}, this.value)">
-                  <option value="delete" ${l.on_erasure === "delete" ? "selected" : ""}>Delete — remove all rows</option>
-                  <option value="anonymise" ${l.on_erasure === "anonymise" ? "selected" : ""}>Anonymise — keep rows, strip identifiers</option>
-                  <option value="keep" ${l.on_erasure === "keep" ? "selected" : ""}>Keep (legal hold) — cannot delete</option>
-                  <option value="report" ${l.on_erasure === "report" ? "selected" : ""}>Just report — count only</option>
-                </select>
-              </div>
-              ${l.hold ? `<p class="muted"><b>Legal hold:</b> ${esc(l.hold)} (from template)</p>` : ""}
-              <input type="hidden" name="linked_table_${i}" value="${esc(l.table)}">
-              <input type="hidden" name="linked_via_${i}" value="${esc(l.via)}">
-            </div>
-          `).join("") || `<p class="muted">No linked tables found. Check foreign keys in Discover.</p>`}
+      const em = S.draft.entity_map;
+      return `<div class="linked-list">
+          <p class="muted">Tables holding data about each ${esc(singular().toLowerCase())} (found from foreign keys). Choose what must happen when one asks to be erased. A legal hold keeps rows that a law requires.</p>
+          ${em.linked.map((l, i) => `
+            <div class="panel linked-item">
+              <div class="linked-head"><b>${esc(l.label)}</b> <span class="muted">(${esc(l.table)}.${esc(l.via || l.via_auth)})</span></div>
+              <div class="field"><label>On erasure</label>
+                <select data-linked="${i}">
+                  <option value="delete" ${l.on_erasure === "delete" ? "selected" : ""}>Delete the rows</option>
+                  <option value="anonymise" ${l.on_erasure === "anonymise" ? "selected" : ""}>Anonymise the rows</option>
+                  <option value="keep" ${l.on_erasure === "keep" ? "selected" : ""}>Keep (legal hold)</option>
+                  <option value="report" ${l.on_erasure === "report" ? "selected" : ""}>Only report how many remain</option>
+                </select></div>
+              ${l.on_erasure === "keep" ? `<p class="muted"><b>Held by:</b> ${esc(l.hold || "no legal rule in this template")}${holdName(l.hold) ? ` (${esc(holdName(l.hold))})` : ""}</p>` : ""}
+            </div>`).join("") || `<p class="muted">No tables point at ${esc(em.principal?.table || "this table")}. Check the foreign keys, or go on.</p>`}
+          ${em.sessions ? `<p class="muted">Sign-in sessions: <b>${esc(em.sessions.table)}</b> (revoked when someone is erased).</p>` : ""}
         </div>`;
     },
 
     consent: () => {
-      const em = S.draft.entity_map;
-      const erasure = em.erasure || {};
-      const cols = S.discover?.tables?.find(t => t.name === em.principal?.table)?.columns || [];
-      const principalSingular = term("singular");
-      const principalPlural = term("plural");
-      return `
-        <form id="consentForm">
-          <p class="muted">Map your consent facts to columns. "We don't store this" is allowed.</p>
-          <fieldset class="field">
-            <legend>Notice & consent</legend>
-            <div class="grid-2">
-              <label><span>Notice version column</span>
-                <select name="notice_version">
-                  <option value="">We don't store this</option>
-                  ${cols.map(c => `<option value="${esc(c.name)}" ${erasure.notice_version === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                </select>
-              </label>
-              <label><span>Consented at column</span>
-                <select name="consented_at">
-                  <option value="">We don't store this</option>
-                  ${cols.map(c => `<option value="${esc(c.name)}" ${erasure.consented_at === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                </select>
-              </label>
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>Marketing & erasure</legend>
-            <div class="grid-2">
-              <label><span>Marketing opt-in column</span>
-                <select name="marketing_opt_in">
-                  <option value="">We don't store this</option>
-                  ${cols.map(c => `<option value="${esc(c.name)}" ${erasure.marketing_opt_in === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                </select>
-              </label>
-              <label><span>Deletion requested at column</span>
-                <select name="deletion_requested_at">
-                  <option value="">We don't store this</option>
-                  ${cols.map(c => `<option value="${esc(c.name)}" ${erasure.deletion_requested_at === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                </select>
-              </label>
-              <label><span>Erased at column</span>
-                <select name="erased_at">
-                  <option value="">We don't store this</option>
-                  ${cols.map(c => `<option value="${esc(c.name)}" ${erasure.erased_at === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-                </select>
-              </label>
-              <label><span>Anonymised ${principalSingular} name</span>
-                <input type="text" name="anonymised_name" value="${esc(erasure.anonymised_name || `Erased ${principalSingular}`)}" placeholder="Erased ${principalSingular}">
-              </label>
-            </div>
-          </fieldset>
+      const t = S.draft.entity_map.principal?.table;
+      const names = cols(t).map((c) => c.name);
+      const c = S.draft.consent, e = S.draft.entity_map.erasure;
+      const row = (name, label, value) => `<label><span>${label}</span>${select(name, names, value, { none: "We don't store this" })}</label>`;
+      return `<form id="consentForm" class="setup-fields">
+          <p class="muted">Columns of <b>${esc(t)}</b> that record consent and erasure, suggested from their names.</p>
+          <fieldset class="field"><legend>Notice and consent</legend><div class="grid-2">
+            ${row("notice_version", "Accepted notice version", c.notice_version)}
+            ${row("consented_at", "Consent given at", c.consented_at)}
+            ${row("marketing_column", "Marketing opt-in", e.marketing_column)}
+          </div></fieldset>
+          <fieldset class="field"><legend>Erasure</legend><div class="grid-2">
+            ${row("requested_at", "Erasure requested at", e.requested_at)}
+            ${row("erased_at", "Erased at", e.erased_at)}
+            <label><span>Name an erased ${esc(singular().toLowerCase())} gets</span><input type="text" name="anonymised_name" value="${esc(e.anonymised_name || `Erased ${singular().toLowerCase()}`)}" maxlength="80"></label>
+          </div></fieldset>
         </form>`;
     },
 
-    retention: () => {
-      const tpl = S.templates.find(t => t.id === S.draft.client.template);
-      const purposes = tpl?.purposes || [];
-      const retention = tpl?.retention || [];
-      return `
-        <div class="retention-setup">
-          <div class="panel cp-scard">
-            <h3>Purposes (from template)</h3>
-            <p class="muted">Edit, add or remove purposes. These drive consent rules and retention.</p>
-            <div id="purposesList">${purposes.map((p, i) => purposeRow(p, i)).join("")}</div>
-            <button class="btn ghost sm" onclick="Setup.addPurpose()">+ Add purpose</button>
+    retention: () => `<form id="retentionForm" class="retention-setup">
+          <div class="panel cp-scard"><h3>Purposes</h3>
+            <p class="muted">Why you process personal data, starting from the ${esc(tpl()?.name || "")} template: edit, add or remove.</p>
+            <div>${purposes().map(purposeRow).join("")}</div>
+            <button type="button" class="btn ghost sm" data-act="add-purpose">+ Add purpose</button></div>
+          <div class="panel cp-scard"><h3>Retention rules</h3>
+            <p class="muted">How long data is kept. Rules marked <span class="dpdp-lock" title="Required by law"><svg class="i"><use href="#i-lock"/></svg></span> come from a law: they can be made longer, never shorter.</p>
+            <div>${rules().map(retentionRow).join("")}</div>
+            <button type="button" class="btn ghost sm" data-act="add-rule">+ Add rule</button></div>
+        </form>`,
+
+    logs: () => {
+      const src = S.draft.client.logs.source;
+      return `<form id="logsForm" class="setup-fields">
+          <fieldset class="field"><legend>How do your application logs reach NigraniAI?</legend>
+            <label class="radio"><input type="radio" name="log_source" value="log_service" ${src === "log_service" ? "checked" : ""}><span>Our apps send them to the NigraniAI log service</span></label>
+            <label class="radio"><input type="radio" name="log_source" value="guardrail_tables" ${src !== "log_service" ? "checked" : ""}><span>They are already in NigraniAI's log tables</span></label>
+          </fieldset>
+          <div id="logServiceOpts" ${src !== "log_service" ? "hidden" : ""}>
+            <p class="muted">Your apps send log lines to the log service's <code>POST /ingest</code> (port 8095 by default) with an API key, which the NigraniAI admin makes with <code>java -jar log-service.jar keygen &lt;client id&gt;</code> (see <code>log-service/README.md</code>).</p>
+            <label class="field"><span>Your field names → NigraniAI's (optional, JSON)</span>
+              <textarea name="field_mapping" placeholder='{"ts": "logged_at", "msg": "message"}' rows="4">${esc(JSON.stringify(S.draft.log_mapping.fields || {}, null, 2))}</textarea></label>
+            <label class="field"><span>Your level names → INFO / WARN / ERROR (optional, JSON)</span>
+              <textarea name="level_map" placeholder='{"warning": "WARN"}' rows="2">${esc(JSON.stringify(S.draft.log_mapping.level_map || {}, null, 2))}</textarea></label>
           </div>
-          <div class="panel cp-scard">
-            <h3>Retention rules (from template)</h3>
-            <p class="muted">Map each rule to a table. Rules marked <span class="dpdp-lock" title="Legal minimum"><svg class="i"><use href="#i-lock"/></svg></span> cannot be shortened.</p>
-            <div id="retentionList">${retention.map((r, i) => retentionRow(r, i)).join("")}</div>
-            <button class="btn ghost sm" onclick="Setup.addRetention()">+ Add rule</button>
+          <div class="field">
+            <button type="button" class="btn ghost" data-act="check-logs">Check logs are arriving</button>
+            <span id="logCheckResult" class="test-result" hidden></span>
           </div>
-        </div>`;
+        </form>`;
     },
 
-    logs: () => `
-      <form id="logsForm">
-        <fieldset class="field">
-          <legend>How do logs reach NigraniAI?</legend>
-          <label class="radio"><input type="radio" name="log_source" value="log_service" ${S.draft.log_mapping?.source === "log_service" ? "checked" : ""} onchange="Setup.toggleLogSource()"><span>Send to the NigraniAI Log Service</span></label>
-          <label class="radio"><input type="radio" name="log_source" value="guardrail_tables" ${S.draft.log_mapping?.source !== "log_service" ? "checked" : ""} onchange="Setup.toggleLogSource()"><span>Already in NigraniAI tables (guardrail)</span></label>
-        </fieldset>
-        <div id="logServiceOpts" class="setup-fields" ${S.draft.log_mapping?.source !== "log_service" ? "hidden" : ""}>
-          <p class="muted">Your developers send logs to <code>${BASE.replace(":8091", ":8092")}/ingest</code> with an ingest key.</p>
-          <p class="muted">Get a key from the admin (CLI: <code>python consent_service/server.py ingest-key &lt;client&gt;</code>).</p>
-          <p class="muted">Example (clinic): see <code>test-apps/clinic/logs/generate.py --send URL KEY</code>.</p>
-        </div>
-        <div id="guardrailOpts" class="setup-fields" ${S.draft.log_mapping?.source === "log_service" ? "hidden" : ""}>
-          <label class="field"><span>Field mapping (optional)</span>
-            <textarea name="field_mapping" placeholder='{"their_field": "our_field"}' rows="4">${esc(JSON.stringify(S.draft.log_mapping?.fields || {}, null, 2))}</textarea>
-          </label>
-          <div class="field">
-            <label><span>Level map (optional)</span>
-              <textarea name="level_map" placeholder='{"warning": "WARN"}' rows="2">${esc(JSON.stringify(S.draft.log_mapping?.level_map || {}, null, 2))}</textarea>
-            </label>
-          </div>
-          <button type="button" class="btn primary" onclick="Setup.checkLogs()">Check logs are arriving</button>
-          <span id="logCheckResult" class="test-result" hidden></span>
-        </div>
-      </form>`,
-
     review: () => {
-      const d = S.draft;
-      const principalSingular = term("singular");
-      const principalPlural = term("plural");
-      return `
-        <div class="review-summary">
-          <section class="panel"><h3>Company</h3><p>${esc(d.client?.name)} (${esc(d.client?.template)}) — ${esc(d.client?.singular)} / ${esc(d.client?.plural)}</p></section>
-          <section class="panel"><h3>Database</h3><p>${esc(d.client?.db_kind)} — ${d.client?.db_url ? "configured" : "not set"}</p></section>
-          <section class="panel"><h3>Principal</h3><p>${esc(d.entity_map?.principal?.table)} (id: ${esc(d.entity_map?.principal?.id)})</p></section>
-          <section class="panel"><h3>Linked tables</h3><p>${(d.entity_map?.linked || []).map(l => `${esc(l.label)} → ${l.on_erasure}`).join(", ") || "none"}</p></section>
-          <section class="panel"><h3>Consent columns</h3><p>${Object.entries(d.entity_map?.erasure || {}).filter(([k]) => k !== "anonymised_name").map(([k, v]) => `${k}: ${v || "not stored"}`).join(", ")}</p></section>
-          <section class="panel"><h3>Purposes & Retention</h3><p>${(d.policy?.purposes || []).length} purposes, ${(d.retention?.rules || []).length} retention rules</p></section>
-          <section class="panel"><h3>Logs</h3><p>${d.log_mapping?.source === "log_service" ? "Log Service" : "Guardrail tables"}</p></section>
-          ${S.draft.baseline ? `<section class="panel ${S.draft.baseline.ok ? "ok" : "warn"}"><h3>Baseline check</h3><p>${S.draft.baseline.ok ? "✓ All legal minimums satisfied" : "⚠ Issues: " + (S.draft.baseline.issues || []).map(esc).join(", ")}</p></section>` : ""}
+      const d = S.draft, em = d.entity_map;
+      const issues = [...(S.problems || []), ...(S.baseline?.issues || [])];
+      return `<div class="review-summary">
+          <section class="panel"><h3>Company</h3><p>${esc(d.client.name)} · ${esc(tpl()?.name || d.client.template)} · ${esc(singular())} / ${esc(plural())}</p></section>
+          <section class="panel"><h3>Database</h3><p>${esc((DB_KINDS.find((k) => k.value === d.client.database.kind) || {}).label || "—")} · ${S.readOnly ? "tested, read-only" : "test it again before going live"}</p></section>
+          <section class="panel"><h3>${esc(plural())}</h3><p>${esc(em.principal?.table)} (id: ${esc(em.principal?.id)})</p></section>
+          <section class="panel"><h3>Linked data</h3><p>${em.linked.map((l) => `${esc(l.label)}: ${esc(l.on_erasure)}${l.hold ? ` (${esc(l.hold)})` : ""}`).join(" · ") || "none"}</p></section>
+          <section class="panel"><h3>Consent and erasure columns</h3><p>${Object.entries({ ...clean(d.consent), ...clean(em.erasure) }).map(([k, v]) => `${esc(k.replace(/_/g, " "))}: ${esc(v)}`).join(" · ") || "none"}</p></section>
+          <section class="panel"><h3>Purposes and retention</h3><p>${purposes().length} purposes, ${rules().length} retention rules</p></section>
+          <section class="panel"><h3>Logs</h3><p>${d.client.logs.source === "log_service" ? "Sent to the log service" : "Already in NigraniAI's log tables"}</p></section>
+          <section class="panel ${issues.length ? "warn" : "ok"}"><h3>Checks</h3>${issues.length
+            ? `<p>Fix these before activating:</p><ul class="disc-list">${issues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+            : "<p>✓ Every table and column exists, and nothing is weaker than the law requires.</p>"}</section>
         </div>`;
     },
   };
 
+  const purposes = () => (S.draft.policy.purposes?.length ? S.draft.policy.purposes : (tpl()?.purposes || []));
+  const rules = () => (S.draft.retention.rules?.length ? S.draft.retention.rules : (tpl()?.retention || []));
+  const holdName = (id) => tpl()?.retention?.find((r) => r.id === id)?.name || "";
+
   function purposeRow(p, i) {
-    return `<div class="purpose-row" data-idx="${i}">
-      <input type="text" name="purpose_name_${i}" value="${esc(p.name)}" required placeholder="Name">
-      <input type="text" name="purpose_desc_${i}" value="${esc(p.description)}" placeholder="Description">
-      <select name="purpose_basis_${i}">
-        <option value="consent" ${p.legal_basis === "consent" ? "selected" : ""}>Consent (s.6)</option>
-        <option value="legitimate_use" ${p.legal_basis === "legitimate_use" ? "selected" : ""}>Legitimate use (s.7)</option>
-      </select>
-      <select name="purpose_consent_${i}">
-        <option value="notice" ${p.consent_type === "notice" ? "selected" : ""}>Notice at sign-up</option>
-        <option value="opt_in" ${p.consent_type === "opt_in" ? "selected" : ""}>Separate opt-in</option>
-      </select>
-      <button type="button" class="btn ghost sm" onclick="Setup.removePurpose(${i})" aria-label="Remove purpose">Remove</button>
+    return `<div class="purpose-row" data-purpose="${i}" data-id="${esc(p.id || "")}" data-cats="${esc((p.data_categories || []).join(","))}">
+      <input type="text" name="p_name" value="${esc(p.name)}" required placeholder="Name" aria-label="Purpose name">
+      <input type="text" name="p_desc" value="${esc(p.description)}" placeholder="Description" aria-label="Purpose description">
+      <select name="p_basis" aria-label="Legal basis">
+        <option value="consent" ${p.legal_basis !== "legitimate_use" ? "selected" : ""}>Consent (s.6)</option>
+        <option value="legitimate_use" ${p.legal_basis === "legitimate_use" ? "selected" : ""}>Legitimate use (s.7)</option></select>
+      <select name="p_consent" aria-label="How consent is given">
+        <option value="notice" ${p.consent_type !== "opt_in" ? "selected" : ""}>Notice at sign-up</option>
+        <option value="opt_in" ${p.consent_type === "opt_in" ? "selected" : ""}>Separate opt-in</option></select>
+      <button type="button" class="btn ghost sm" data-act="remove-purpose" data-i="${i}" aria-label="Remove purpose">Remove</button>
     </div>`;
   }
 
   function retentionRow(r, i) {
-    const lock = r.legal ? `<span class="dpdp-lock" title="Legal minimum"><svg class="i"><use href="#i-lock"/></svg></span>` : "";
-    return `<div class="retention-row" data-idx="${i}">
-      <input type="text" name="ret_id_${i}" value="${esc(r.id)}" required placeholder="ID">
-      <input type="text" name="ret_name_${i}" value="${esc(r.name)}" required placeholder="Name">
-      <select name="ret_type_${i}" ${r.legal ? "disabled" : ""}>
-        <option value="age" ${r.type === "age" ? "selected" : ""}>After a period</option>
-        <option value="legal_minimum" ${r.type === "legal_minimum" ? "selected" : ""}>Legal minimum</option>
-        <option value="inactivity" ${r.type === "inactivity" ? "selected" : ""}>Inactivity</option>
-        <option value="erasure" ${r.type === "erasure" ? "selected" : ""}>Erasure request</option>
-      </select>
-      <input type="text" name="ret_table_${i}" value="${esc(r.table_pattern || "")}" placeholder="Table pattern" required>
-      <input type="text" name="ret_keep_${i}" value="${esc(r.keep?.n || "")}" placeholder="n" style="width:50px"> <select name="ret_unit_${i}"><option value="days">days</option><option value="months">months</option><option value="years">years</option></select>
-      <select name="ret_action_${i}"><option value="delete">Delete</option><option value="anonymise">Anonymise</option><option value="review">Review</option></select>
+    const added = r._new === true;           // a rule the admin added here; template rules keep their id and tables
+    const lock = r.legal ? `<span class="dpdp-lock" title="Required by law${r.ref ? `: ${esc(r.ref)}` : ""}"><svg class="i"><use href="#i-lock"/></svg></span>` : "";
+    const where = r.table_pattern || (r.type === "erasure" ? "on request" : r.type === "inactivity" ? "inactive accounts" : "");
+    return `<div class="retention-row" data-rule="${i}">
+      ${added ? `<input type="text" name="r_id" value="${esc(r.id)}" required placeholder="ID, e.g. A2" pattern="[A-Z][A-Z0-9]{0,7}" aria-label="Rule id">` : `<span class="muted">${esc(r.id)}</span>`}
+      <input type="text" name="r_name" value="${esc(r.name)}" required placeholder="Name" aria-label="Rule name">
+      ${added ? `<input type="text" name="r_table" value="${esc(r.table_pattern || "")}" required placeholder="Tables (pattern)" aria-label="Tables">` : `<span class="muted">${esc(where)}</span>`}
+      <input type="number" name="r_n" value="${esc(r.keep?.n || 1)}" min="1" required style="width:70px" aria-label="Keep for">
+      <select name="r_unit" aria-label="Unit">${[...new Set([...UNITS, r.keep?.unit || "days"])].map((u) => `<option ${r.keep?.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select>
+      ${r.type === "age" ? `<select name="r_action" aria-label="Then">${["delete", "anonymise", "review"].map((a) => `<option ${r.action === a ? "selected" : ""}>${a}</option>`).join("")}</select>` : ""}
       ${lock}
-      <button type="button" class="btn ghost sm" onclick="Setup.removeRetention(${i})" aria-label="Remove rule">Remove</button>
+      ${r.legal ? "" : `<button type="button" class="btn ghost sm" data-act="remove-rule" data-i="${i}" aria-label="Remove rule">Remove</button>`}
     </div>`;
-  }
-
-  function afterRender(stepId) {
-    if (stepId === "connect") {
-      const sel = $("dbKind");
-      sel.onchange = () => renderDbFields(sel.value);
-      renderDbFields(sel.value);
-    }
-    if (stepId === "discover" && !S.discover) runDiscover();
-    if (stepId === "retention") {
-      // Ensure dynamic labels update
-      const purposesList = $("purposesList");
-      const retentionList = $("retentionList");
-    }
   }
 
   function renderDbFields(kind) {
     const wrap = $("dbFields");
-    const k = DB_KINDS.find(x => x.value === kind);
-    if (!k) { wrap.innerHTML = ""; return; }
-    const vals = S.draft.client.db_fields || {};
-    wrap.innerHTML = k.fields.map(f => `
-      <div class="field"><label>${f}</label><input type="text" name="db_${f.toLowerCase()}" value="${esc(vals[f] || "")}" ${f !== "DB_URL" ? 'placeholder="https://…"' : 'placeholder="postgresql://user:pass@host:5432/db"'} required></div>
-    `).join("");
+    const k = DB_KINDS.find((x) => x.value === kind);
+    wrap.innerHTML = !k ? "" : k.fields.map(([name, label, ph, type]) =>
+      `<div class="field"><label>${label}</label><input type="${type}" name="${name}" value="${esc(S.conn?.kind === kind ? S.conn[name] || "" : "")}" placeholder="${esc(ph)}" required autocomplete="off" spellcheck="false"></div>`).join("");
   }
 
-  /* ---------- Actions ---------- */
-  async function next() {
-    if (S.busy) return;
-    if (!await saveStep(S.step)) return;
-    if (S.step < STEPS.length - 1) { S.step++; render(); }
-    else await activate();
+  function renderActivated(el) {
+    const a = S.activated;
+    el.innerHTML = `<div class="setup-shell"><div class="panel setup-body setup-done">
+        <section class="panel ok"><h3>✓ ${esc(S.draft.client.name || "The client")} is activated</h3>
+          <p>Its client folder is <code>${esc(a.client_dir || "")}</code>.</p></section>
+        ${a.env_lines?.length ? `<section class="panel"><h3>Add to the new client's <code>.env</code></h3>
+          <p class="muted">Fill in the placeholders with the read-only settings you tested; they were not saved anywhere.</p>
+          <pre id="envLines">${esc(a.env_lines.join("\n"))}</pre>
+          <button type="button" class="btn ghost" data-act="copy-env">Copy</button></section>` : ""}
+        ${a.next ? `<section class="panel"><h3>Next</h3><p>${esc(a.next)}</p></section>` : ""}
+        <p><a class="btn primary" href="#dashboard">Back to the dashboard</a></p>
+      </div></div>`;
   }
 
-  function back() {
-    if (S.busy || S.step === 0) return;
-    S.step--; render();
+  /* ---------- reading each step ---------- */
+  function formData(id) {
+    const form = $(id);
+    if (form && !form.checkValidity()) { form.reportValidity(); return null; }
+    return form ? Object.fromEntries(new FormData(form)) : {};
   }
 
-  async function saveStep(stepIdx) {
-    const step = STEPS[stepIdx];
-    const form = document.getElementById(`${step.id}Form`);
-    if (form && !form.checkValidity()) { form.reportValidity(); return false; }
-    const data = form ? Object.fromEntries(new FormData(form)) : {};
+  function readRetention() {
+    if (!document.querySelector("#retentionForm")) return;
+    const srcP = purposes(), srcR = rules();
+    S.draft.policy = { purposes: [...document.querySelectorAll("[data-purpose]")].map((row) => {
+      const v = (n) => row.querySelector(`[name="${n}"]`)?.value?.trim() || "";
+      const base = srcP[Number(row.dataset.purpose)] || {};
+      return { ...base, id: row.dataset.id || undefined, name: v("p_name"), description: v("p_desc"), legal_basis: v("p_basis"),
+               consent_type: v("p_consent"), data_categories: row.dataset.cats ? row.dataset.cats.split(",") : [] };
+    }) };
+    S.draft.retention = { rules: [...document.querySelectorAll("[data-rule]")].map((row) => {
+      const base = { ...(srcR[Number(row.dataset.rule)] || {}) };
+      const v = (n) => row.querySelector(`[name="${n}"]`)?.value?.trim();
+      if (v("r_id") !== undefined) base.id = v("r_id");
+      if (v("r_table") !== undefined) base.table_pattern = v("r_table");
+      base.name = v("r_name") || base.name;
+      base.keep = { n: Math.max(1, parseInt(v("r_n"), 10) || 1), unit: v("r_unit") || "days" };
+      if (v("r_action")) base.action = v("r_action");
+      return base;
+    }) };
+  }
 
-    switch (step.id) {
-      case "company":
-        S.draft.client = { name: data.name, template: data.template, principal_label: { singular: data.singular, plural: data.plural } };
-        break;
-      case "connect":
-        const kind = data.kind;
-        const fields = {}; DB_KINDS.find(k => k.value === kind)?.fields.forEach(f => fields[f] = data[`db_${f.toLowerCase()}`]);
-        S.draft.client.db_kind = kind; S.draft.client.db_fields = fields;
-        break;
-      case "users":
-        S.draft.entity_map.principal = {
-          table: data.principal_table,
-          id: data.principal_id, name: data.principal_name, email: data.principal_email,
-          phone: data.principal_phone, created_at: data.principal_created_at,
-          auth_link: data.auth_table ? { table: data.auth_table, id: data.auth_id, column: data.auth_link_col, created_at: data.auth_created } : undefined
-        };
-        break;
-      case "linked":
-        break; // updated onchange
-      case "consent":
-        S.draft.entity_map.erasure = {
-          notice_version: data.notice_version || undefined,
-          consented_at: data.consented_at || undefined,
-          marketing_opt_in: data.marketing_opt_in || undefined,
-          deletion_requested_at: data.deletion_requested_at || undefined,
-          erased_at: data.erased_at || undefined,
-          anonymised_name: data.anonymised_name || `Erased ${term("singular")}`,
-        };
-        break;
-      case "retention":
-        break; // updated inline
-      case "logs":
-        S.draft.log_mapping = {
-          source: data.log_source,
-          fields: data.field_mapping ? JSON.parse(data.field_mapping) : {},
-          level_map: data.level_map ? JSON.parse(data.level_map) : {},
-        };
-        break;
+  function linkedFromDiscovery() {
+    // Tables whose foreign keys point at the principal table; sign-in sessions are recognised by name.
+    const em = S.draft.entity_map;
+    const pt = em.principal?.table;
+    const hints = tpl()?.table_hints || [];
+    const linked = [];
+    em.sessions = null;
+    for (const fk of S.discover?.foreign_keys || []) {
+      if (fk.ref_table !== pt || fk.table === pt) continue;
+      if (!em.sessions && /(login|session|refresh_token)s?$/i.test(fk.table)) {
+        em.sessions = clean({ table: fk.table, via: fk.column, revoked: has(fk.table, "revoked") ? "revoked" : "",
+                              expires_at: has(fk.table, "expires_at") ? "expires_at" : "", created_at: has(fk.table, "created_at") ? "created_at" : "" });
+        continue;
+      }
+      const h = hints.find((x) => new RegExp(x.pattern, "i").test(fk.table));
+      linked.push({ table: fk.table, via: fk.column, label: titleOf(fk.table), on_erasure: h?.on_erasure || "report", ...(h?.hold ? { hold: h.hold } : {}) });
+    }
+    em.linked = linked;
+    em.activity_signals = [
+      ...(em.sessions?.created_at ? [{ table: em.sessions.table, via: em.sessions.via, time: "created_at", label: "Sign-in" }] : []),
+      ...linked.filter((l) => has(l.table, "created_at")).map((l) => ({ table: l.table, via: l.via, time: "created_at", label: l.label })),
+    ];
+  }
+
+  async function saveStep() {
+    const id = STEPS[S.step].id;
+    const d = S.draft;
+    if (id === "company") {
+      const f = formData("companyForm"); if (!f) return false;
+      const t = S.templates.find((x) => x.id === f.template);
+      d.client = { ...d.client, name: f.name.trim(), template: f.template, industry: f.template, description: t?.description || d.client.description,
+                   principal_label: { singular: f.singular.trim(), plural: f.plural.trim() } };
+    } else if (id === "connect") {
+      if (!formData("connectForm")) return false;
+      if (S.readOnly !== true) { showError("Test the connection with a read-only user first."); return false; }
+      d.client.database = { ...d.client.database, kind: S.conn.kind };
+    } else if (id === "discover") {
+      if (!S.discover) { showError("Discovery hasn't finished yet."); return false; }
+      if (!d.entity_map.principal && S.discover.principal_candidates?.[0]) pickPrincipal(S.discover.principal_candidates[0].table, false);
+    } else if (id === "users") {
+      const f = formData("usersForm"); if (!f) return false;
+      const before = d.entity_map.principal?.table;
+      d.entity_map.principal = clean({ table: f.principal_table, id: f.principal_id, name: f.principal_name, email: f.principal_email,
+                                       phone: f.principal_phone, created_at: f.principal_created_at });
+      if (f.auth_column && f.auth_table) d.entity_map.principal.auth_link = clean({ column: f.auth_column, table: f.auth_table, id: f.auth_id || "id", created_at: f.auth_created });
+      if (before !== f.principal_table || !d.entity_map.linked.length) linkedFromDiscovery();
+      const t = f.principal_table;            // suggest the consent and erasure columns from their names
+      d.consent.notice_version ||= guess(t, /notice.*version|terms.*version/i);
+      d.consent.consented_at ||= guess(t, /consent(ed)?_at/i);
+      d.entity_map.erasure.marketing_column ||= guess(t, /marketing|opt_?in/i);
+      d.entity_map.erasure.requested_at ||= guess(t, /deletion_requested|erasure_requested/i);
+      d.entity_map.erasure.erased_at ||= guess(t, /erased_at|deleted_at/i);
+    } else if (id === "consent") {
+      const f = formData("consentForm"); if (!f) return false;
+      d.consent = { notice_version: f.notice_version, consented_at: f.consented_at };
+      d.entity_map.erasure = { requested_at: f.requested_at, erased_at: f.erased_at, marketing_column: f.marketing_column,
+                               anonymised_name: d.entity_map.principal?.name ? f.anonymised_name : undefined };
+    } else if (id === "retention") {
+      if (!formData("retentionForm")) return false;
+      readRetention();
+    } else if (id === "logs") {
+      const f = formData("logsForm"); if (!f) return false;
+      d.client.logs = { source: f.log_source };
+      if (f.log_source === "log_service") {
+        try {
+          d.log_mapping = { ...d.log_mapping, fields: JSON.parse(f.field_mapping || "{}"), level_map: JSON.parse(f.level_map || "{}") };
+        } catch { showError('The mappings must be valid JSON, e.g. {"ts": "logged_at"}.'); return false; }
+      }
     }
     await saveDraft();
     return true;
   }
 
-  function updateLinked(idx, val) {
-    if (S.draft.entity_map.linked[idx]) S.draft.entity_map.linked[idx].on_erasure = val;
+  /* ---------- actions ---------- */
+  async function next() {
+    if (S.busy) return;
+    showError("");
+    setBusy(true);
+    try {
+      if (!await saveStep()) return;
+      if (S.step < STEPS.length - 1) { S.step++; render(); }
+      else await activate();
+    } catch (e) { showError(e.message); }
+    finally { setBusy(false); }
   }
 
-  function pickPrincipal(table) {
-    const t = S.discover.tables.find(x => x.name === table);
-    const cols = t?.columns || [];
-    S.draft.entity_map.principal = { table, id: cols.find(c => c.name === "id")?.name || cols[0]?.name, name: cols.find(c => /name/i.test(c.name))?.name, email: cols.find(c => /email/i.test(c.name))?.name, phone: cols.find(c => /phone|mobile/i.test(c.name))?.name, created_at: cols.find(c => /created/i.test(c.name))?.name };
-    if (S.step === 3) render();
+  function back() {
+    if (S.busy || S.step === 0) return;
+    readRetention();                                     // keep edits made on Purposes & retention
+    S.step--; render();
   }
 
-  function addPurpose() { S.draft.policy.purposes = S.draft.policy.purposes || []; S.draft.policy.purposes.push({ name: "", description: "", legal_basis: "consent", consent_type: "notice", data_categories: [] }); render(); }
-  function removePurpose(i) { S.draft.policy.purposes.splice(i, 1); render(); }
-  function addRetention() { S.draft.retention.rules = S.draft.retention.rules || []; S.draft.retention.rules.push({ id: "", name: "", type: "age", table_pattern: "", keep: { n: 30, unit: "days" }, action: "delete", legal: false }); render(); }
-  function removeRetention(i) { S.draft.retention.rules.splice(i, 1); render(); }
-
-  function toggleLogSource() {
-    const src = document.querySelector('input[name="log_source"]:checked')?.value;
-    $("logServiceOpts").hidden = src !== "log_service";
-    $("guardrailOpts").hidden = src === "log_service";
+  function pickPrincipal(t, rerender = true) {
+    S.draft.entity_map.principal = clean({ table: t, id: has(t, "id") ? "id" : cols(t)[0]?.name,
+      name: guess(t, /^(full_)?name$|_name$/i), email: guess(t, /e_?mail/i), phone: guess(t, /phone|mobile/i), created_at: guess(t, /^created(_at)?$/i) });
+    S.draft.entity_map.linked = [];
+    if (rerender) { toast(`${t} chosen`, true); render(); }
   }
 
   async function runDiscover() {
+    if (!S.conn && !MOCK) { showError("Go back to Connect database and test the connection first."); return; }
     setBusy(true);
-    showError("");
     try {
-      const db = { kind: S.draft.client.db_kind, ...S.draft.client.db_fields };
-      S.discover = await api("POST", "/discover", db);
+      S.discover = await api("POST", "/discover", S.conn || {});
       render();
     } catch (e) { showError(e.message); }
     finally { setBusy(false); }
   }
 
   async function testConnection() {
+    const form = $("connectForm");
+    if (!form.checkValidity()) return form.reportValidity();
+    S.conn = Object.fromEntries(new FormData(form));
     setBusy(true);
     showError("");
+    const el = $("testResult");
     try {
-      const db = { kind: S.draft.client.db_kind, ...S.draft.client.db_fields };
-      const res = await api("POST", "/test-db", db);
-      const el = $("testResult");
+      const res = await api("POST", "/test-db", S.conn);
+      S.readOnly = res.read_only === true;
       el.hidden = false;
-      el.className = `test-result ${res.ok ? "ok" : "bad"}`;
-      el.innerHTML = res.ok ? `✓ Connected (read-only: ${res.read_only ? "yes" : "no"})` : `✗ ${res.problems?.join(", ") || "Failed"}`;
-      if (res.read_only === false) { $("readOnlyHelp").hidden = false; $("roSql").textContent = res.fix_sql || "-- No fix SQL provided"; }
-      else { $("readOnlyHelp").hidden = true; }
-    } catch (e) { showError(e.message); }
+      el.className = `test-result ${res.ok && S.readOnly ? "ok" : "bad"}`;
+      el.textContent = !res.ok ? `✗ ${(res.problems || []).join(" ") || "Could not connect"}`
+        : S.readOnly ? "✓ Connected, read-only" : res.read_only === false ? "✗ Connected, but this user can write"
+        : `? Connected, but read-only access could not be confirmed. ${(res.problems || []).join(" ")}`;
+      $("readOnlyHelp").hidden = res.read_only !== false;
+      if (res.read_only === false) $("roSql").textContent = res.read_only_sql || "";
+      if (S.readOnly) S.discover = null;          // a new connection: discover again
+    } catch (e) { S.readOnly = null; el.hidden = true; showError(e.message); }
     finally { setBusy(false); }
   }
-
-  function copyRoSql() { navigator.clipboard.writeText($("roSql").textContent); toast("SQL copied", true); }
 
   async function checkLogs() {
     setBusy(true);
@@ -552,44 +556,93 @@ const Setup = (() => {
       const res = await api("GET", "/log-status");
       const el = $("logCheckResult");
       el.hidden = false;
-      el.className = "test-result ok";
-      el.textContent = `✓ Logs arriving. Last line: ${res.last_line_at || "never"}, ${res.lines_24h || 0} lines in 24h.`;
+      el.className = `test-result ${res.lines_24h ? "ok" : "bad"}`;
+      el.textContent = res.lines_24h ? `✓ ${res.lines_24h} lines in the last 24 hours; newest ${res.last_line_at}.`
+        : `No lines in the last 24 hours${res.last_line_at ? ` (newest ${res.last_line_at})` : ""}.`;
     } catch (e) { showError(e.message); }
     finally { setBusy(false); }
-  }
-
-  async function saveDraft() {
-    try {
-      const res = await api("PUT", "/draft", S.draft);
-      if (res.baseline) S.draft.baseline = res.baseline;
-    } catch (e) { showError("Draft save failed: " + e.message); }
   }
 
   async function activate() {
-    setBusy(true);
-    showError("");
-    try {
-      const res = await api("POST", "/activate");
-      toast("Dashboard activated! Redirecting…", true);
-      setTimeout(() => location.href = "#dashboard", 1500);
-    } catch (e) { showError(e.message); }
-    finally { setBusy(false); }
+    if ((S.problems || []).length || S.baseline?.issues?.length) { render(); showError("Fix the checks listed above first."); return; }
+    S.activated = await api("POST", "/activate");
+    toast("Client activated", true);
+    render();
   }
 
-  /* ---------- Init ---------- */
-  async function init() {
-    await loadFixtures();
-    if (!MOCK) {
-      try { S.templates = await api("GET", "/templates"); } catch { S.templates = []; }
-    } else {
-      S.templates = S.mockFixtures.templates || [];
-    }
-    if (MOCK && S.mockFixtures.state) {
-      S.step = S.mockFixtures.state.step || 0;
-      S.draft = S.mockFixtures.state.draft || S.draft;
+  function copy(id) {
+    navigator.clipboard?.writeText($(id)?.textContent || "").then(() => toast("Copied", true), () => toast("Copy failed: select the text instead"));
+  }
+
+  function bind() {
+    if (S.bound) return;
+    S.bound = true;
+    const root = $("setupBody");
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-act], [data-principal]");
+      if (!b || S.busy) return;
+      if (b.dataset.principal) return pickPrincipal(b.dataset.principal);
+      const act = b.dataset.act, i = Number(b.dataset.i);
+      if (act === "next") return next();
+      if (act === "back") return back();
+      if (act === "test") return testConnection();
+      if (act === "copy-sql") return copy("roSql");
+      if (act === "copy-env") return copy("envLines");
+      if (act === "rediscover") { S.discover = null; return render(); }
+      if (act === "check-logs") return checkLogs();
+      if (["add-purpose", "remove-purpose", "add-rule", "remove-rule"].includes(act)) {
+        readRetention();                                   // keep what was typed
+        if (act === "add-purpose") S.draft.policy.purposes.push({ name: "", description: "", legal_basis: "consent", consent_type: "notice", data_categories: [] });
+        if (act === "remove-purpose") S.draft.policy.purposes.splice(i, 1);
+        if (act === "add-rule") S.draft.retention.rules.push({ _new: true, id: "", name: "", type: "age", table_pattern: "", keep: { n: 30, unit: "days" }, action: "review", legal: false, needs_legal_review: false });
+        if (act === "remove-rule") S.draft.retention.rules.splice(i, 1);
+        return render();
+      }
+    });
+    root.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "dbKind") { S.readOnly = null; return renderDbFields(t.value); }
+      if (t.closest("#connectForm")) { S.readOnly = null; return; }       // changed settings must be tested again
+      if (t.id === "principalPick") { pickPrincipal(t.value, false); return render(); }
+      if (t.id === "tplPick") {
+        const tp = S.templates.find((x) => x.id === t.value);
+        const f = $("companyForm");
+        if (tp && f && !f.singular.value) { f.singular.value = tp.principal_label.singular; f.plural.value = tp.principal_label.plural; }
+        S.draft.policy = {}; S.draft.retention = {};                      // a new template: start from its rules
+        return;
+      }
+      if (t.dataset.linked !== undefined) {
+        const l = S.draft.entity_map.linked[Number(t.dataset.linked)];
+        l.on_erasure = t.value;
+        if (t.value === "keep" && !l.hold) l.hold = tpl()?.retention?.find((r) => r.type === "legal_minimum")?.id;
+        if (t.value !== "keep") delete l.hold;
+        return render();
+      }
+      if (t.name === "log_source") $("logServiceOpts").hidden = t.value !== "log_service";
+    });
+  }
+
+  /* ---------- init ---------- */
+  async function show() {
+    bind();
+    $("setupBody").innerHTML = `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Loading…</p></div>`;
+    try {
+      if (MOCK) await loadFixtures();
+      S.templates = await api("GET", "/templates");
+      const st = await api("GET", "/state");
+      if (st.client && Object.keys(st.client).length) {
+        S.draft = fromState(st);
+        S.discover = st.discover || S.mockFixtures.discover || null;
+        S.step = Math.min(Math.max(0, st.step || 0), STEPS.length - 1);
+        if (!MOCK && S.step > 1 && !S.discover) S.step = 1;          // nothing discovered yet: go back to Connect
+        if (st.done) S.activated = { client_dir: st.activated?.client_dir || "", next: "This draft was already activated." };
+      }
+    } catch (e) {
+      $("setupBody").innerHTML = `<div class="panel setup-error" role="alert">${esc(e.message)}</div>`;
+      return;
     }
     render();
   }
 
-  return { show: init, next, back, testConnection, copyRoSql, checkLogs, pickPrincipal, updateLinked, addPurpose, removePurpose, addRetention, removeRetention, toggleLogSource };
+  return { show };
 })();

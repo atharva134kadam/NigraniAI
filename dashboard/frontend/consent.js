@@ -376,25 +376,25 @@ const Consent = (() => {
         const nt = pol.notices.find((x) => x.id === p.notice), mand = nt?.capture === "mandatory_signup";
         const after = items.some((f) => f.origin === "after");
         if (mand) return { ...base, title: after ? `${who} signed up after the ${noticeName} became mandatory, yet ${k === 1 ? "has" : "have"} no acceptance and ${k === 1 ? "was" : "were"} processed` : `${who} (existing ${k === 1 ? "account" : "accounts"}) used the shop after the ${noticeName} became mandatory, without accepting it`,
-          impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+          impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
           what: `Their ${joinList(acts)} after ${istShort(nt.since)} IST were processed with no acceptance on record.`,
           why: after ? "Acceptance is mandatory at sign-up, so this should be impossible: the sign-up flow let them through, or didn't save the acceptance." : "These accounts existed before acceptance became mandatory. Once they come back, they must see and accept the notice before more processing.",
-          fix: after ? ["Check the sign-up flow: the acceptance must be saved before the account is created.", `Ask these ${pluralLower} to accept the notice at their next sign-in.`] : ["Show the notice at sign-in to existing ${pluralLower} who haven't accepted it, and block checkout until they do.", "Check again after the change: this clears once they accept."] };
-        return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed without accepting the ${noticeName}`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+          fix: after ? ["Check the sign-up flow: the acceptance must be saved before the account is created.", `Ask these ${pluralLower} to accept the notice at their next sign-in.`] : [`Show the notice at sign-in to existing ${pluralLower} who haven't accepted it, and block checkout until they do.`, "Check again after the change: this clears once they accept."] };
+        return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed without accepting the ${noticeName}`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
           what: `Their ${joinList(acts)} were still processed.`,
           why: "Processing on the basis of consent needs a notice first and consent before use. These events have neither on record.",
-          fix: ["Stop processing for these ${pluralLower} until the notice is accepted.", `Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept the current ${noticeName}.`, "Check whether sign-up or checkout lets people skip the notice."] };
+          fix: [`Stop processing for these ${pluralLower} until the notice is accepted.`, `Ask ${k === 1 ? `this ${singularLower}` : `these ${pluralLower}`} to accept the current ${noticeName}.`, "Check whether sign-up or checkout lets people skip the notice."] };
       }
-      case "before_consent": return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed before giving consent`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+      case "before_consent": return { ...base, title: `${who} ${k === 1 ? "was" : "were"} processed before giving consent`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
         what: `${cap(joinList(acts))} between ${istShort(base.first)} and ${istShort(base.last)} IST came before the ${singularLower}'s recorded consent.`,
         why: "The DPDP Act expects consent before data is processed for a purpose. Asking afterwards leaves these events without a recorded basis.",
         fix: ["Show the notice before checkout, and block placing an order until it is accepted.", "Review these events and record the basis for each one your team decides to keep.", "Check again after the change: this issue clears when no new event comes before consent."] };
       case "opt_in_required": {
         const ps = [...new Set(items.map((f) => pol.purposes.find((x) => x.id === f.purpose)?.name).filter(Boolean))];
-        return { ...base, title: `${plural(n, "message")} for ${joinList(ps) || "an opt-in purpose"} without an opt-in`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
+        return { ...base, title: `${plural(n, "message")} for ${joinList(ps) || "an opt-in purpose"} without an opt-in`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
           what: `Sent to ${pluralLower} whose opt-in is declined or not recorded.`,
           why: "Opt-in purposes need their own consent, and a withdrawn opt-in must stop the processing it covered.",
-          fix: ["Send opt-in purposes only to ${pluralLower} whose opt-in is on.", "Check the sending job filters on the opt-in field."] };
+          fix: [`Send opt-in purposes only to ${pluralLower} whose opt-in is on.`, "Check the sending job filters on the opt-in field."] };
       }
       case "undeclared_purpose": {
         const vals = [...new Set(items.map((f) => (f.event?.activity.type_column ? `${f.event.activity.name.toLowerCase()} of type ${f.event.typeValue ?? "empty"}` : f.event?.activity.name.toLowerCase())).filter(Boolean))];
@@ -405,27 +405,27 @@ const Consent = (() => {
       }
       case "notice_outdated": {
         const cur = pol.notices.find((x) => x.id === p.notice)?.current_version || "";
-        if (items.every((f) => f.kind === "not_saved")) return { ...base, title: `${who} accepted the privacy notice, but no ${noticeName} acceptance is saved`, impact: plural(k, pluralLower),
-          what: `Accepting the ${noticeName} is mandatory, so ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} must have accepted it, but the record is missing.`,
+        if (items.every((f) => f.kind === "not_saved")) return { ...base, title: `${who} accepted the privacy notice, but no ${noticeName} acceptance is saved`, impact: plural(k, singularLower, pluralLower),
+          what: `Accepting the ${noticeName} is mandatory, so ${k === 1 ? `this ${singularLower}` : `these ${pluralLower}`} must have accepted it, but the record is missing.`,
           why: "If the acceptance isn't stored, you can't prove it. DPDP expects the fiduciary to be able to show the consent it relies on.",
-          fix: ["Check that the website saves the Terms acceptance (and its time and version) when the checkbox is ticked.", `Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept the ${noticeName} again so the record exists.`] };
-        return { ...base, title: `${who} ${k === 1 ? "has" : "have"} not accepted the current ${noticeName}`, impact: plural(k, pluralLower),
-          what: `The current version is ${cur}. ${k === 1 ? "This ${singularLower}" : "These ${pluralLower}"} accepted another notice but not this version.`,
+          fix: ["Check that the website saves the Terms acceptance (and its time and version) when the checkbox is ticked.", `Ask ${k === 1 ? `this ${singularLower}` : `these ${pluralLower}`} to accept the ${noticeName} again so the record exists.`] };
+        return { ...base, title: `${who} ${k === 1 ? "has" : "have"} not accepted the current ${noticeName}`, impact: plural(k, singularLower, pluralLower),
+          what: `The current version is ${cur}. ${k === 1 ? `This ${singularLower}` : `These ${pluralLower}`} accepted another notice but not this version.`,
           why: "Consent should be to the notice that is in force. A changed notice needs fresh consent.",
-          fix: [`Ask ${k === 1 ? "this ${singularLower}" : "these ${pluralLower}"} to accept version ${cur}.`, "Until then, review processing that relies on the older version."] };
+          fix: [`Ask ${k === 1 ? `this ${singularLower}` : `these ${pluralLower}`} to accept version ${cur}.`, "Until then, review processing that relies on the older version."] };
       }
-      case "signup_gate": return { ...base, title: `${who} signed up after acceptance became mandatory, but no acceptance is recorded`, impact: plural(k, pluralLower),
+      case "signup_gate": return { ...base, title: `${who} signed up after acceptance became mandatory, but no acceptance is recorded`, impact: plural(k, singularLower, pluralLower),
         what: "Accepting the notices is mandatory at sign-up, so every new account should have an acceptance with a time and version.",
         why: "Either the sign-up flow let them skip it, or it didn't save the record. Without the record there's no proof of consent.",
         fix: ["Check the sign-up flow on the website: block account creation until the acceptance is saved.", `Ask these ${pluralLower} to accept at their next sign-in.`, "This should stay at zero; anything here is a website bug."] };
       case "legacy_reacceptance": return { ...base, title: `${who} from before acceptance became mandatory ${k === 1 ? "hasn't" : "haven't"} accepted yet`, impact: plural(k, "existing account"),
         what: `${k === 1 ? "This account was" : "These accounts were"} created before the sign-up checkbox existed, so ${k === 1 ? "it" : "they"} never saw it.`,
-        why: "Existing ${pluralLower} must get the notice too, as soon as reasonably practicable. They count as compliant once they accept.",
-        fix: ["Show the privacy notice and Terms at the next sign-in, and block checkout until accepted.", "Optionally email them the notice with a link to accept.", "Remove test or seed accounts that aren't real ${pluralLower}."] };
-      case "after_erasure": return { ...base, title: `${plural(n, "event")} after an erasure request`, impact: `${plural(k, pluralLower)} · ${plural(n, "event")}`,
-        what: "Data was processed after the ${singularLower} asked to be erased.",
-        why: "Once a ${singularLower} asks for erasure, their data must be erased and no longer processed, unless a law requires keeping it.",
-        fix: ["Stop processing for ${pluralLower} who asked for erasure.", "Check that the erasure job runs on time."] };
+        why: `Existing ${pluralLower} must get the notice too, as soon as reasonably practicable. They count as compliant once they accept.`,
+        fix: ["Show the privacy notice and Terms at the next sign-in, and block checkout until accepted.", "Optionally email them the notice with a link to accept.", `Remove test or seed accounts that aren't real ${pluralLower}.`] };
+      case "after_erasure": return { ...base, title: `${plural(n, "event")} after an erasure request`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
+        what: `Data was processed after the ${singularLower} asked to be erased.`,
+        why: `Once a ${singularLower} asks for erasure, their data must be erased and no longer processed, unless a law requires keeping it.`,
+        fix: [`Stop processing for ${pluralLower} who asked for erasure.`, "Check that the erasure job runs on time."] };
       case "unknown_principal": {
         const ids = [...new Set(items.map((f) => f.principal).filter((x) => x != null))];
         return { ...base, title: `${plural(n, "event")} not linked to a known ${singularLower}`, impact: plural(n, "event"),
