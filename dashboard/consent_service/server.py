@@ -403,6 +403,10 @@ _token_cache = {}
 _token_lock = threading.Lock()
 
 
+class AuthUnavailable(Exception):
+    """The sign-in service (the NigraniAI Supabase project) can't be reached: no internet, DNS, firewall."""
+
+
 def verify_user(auth_header):
     if not auth_header or not auth_header.startswith("Bearer "):
         return None
@@ -418,6 +422,8 @@ def verify_user(auth_header):
             email = json.load(r).get("email") or "unknown"
     except urllib.error.HTTPError:
         return None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise AuthUnavailable(str(getattr(e, "reason", e))) from e
     with _token_lock:
         _token_cache[token] = (email, time.time() + 60)
     return email
@@ -4941,7 +4947,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def guard(self, *_):
         """Authenticate, then authorise the route's action (see ROUTE_ACTIONS): deny unless allowed."""
-        user = verify_user(self.headers.get("Authorization"))
+        try:
+            user = verify_user(self.headers.get("Authorization"))
+        except AuthUnavailable as e:
+            sys.stderr.write(f"[consent] cannot reach the sign-in service at {AUTH_URL}: {e}\n")
+            self.send(503, {"error": "The dashboard can't reach its sign-in service (Supabase). Check this computer's "
+                                     "internet connection, VPN or firewall, then try again.", "auth_unreachable": True})
+            return None
         if not user:
             self.send(401, {"error": "Sign in to the dashboard first."})
             return None
