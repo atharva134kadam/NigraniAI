@@ -70,7 +70,7 @@ function applyAccess() {
       : v === "usage" ? !canUsage()
       : v === "readiness" ? !(can("readiness:Read") || can("readiness:Run"))
       : v === "evidence" ? !(can("readiness:Read") || can("readiness:VerifyIntegrity") || can("readiness:ExportEvidence"))
-      : v === "setup" ? !can("setup:Read")
+      : v === "setup" ? !(CLIENT?.setup_required && can("setup:Read"))   // first run only; a set-up system has no Setup
       : !!VIEW_ACTION[v] && !can(VIEW_ACTION[v]);
   });
   // body.deny-<service>-<Action> for every action not allowed; style.css hides the matching controls.
@@ -224,6 +224,7 @@ function billingBanner() {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function show(view, opts = {}) {
   if (CLIENT?.setup_required && view !== "setup" && view !== "account") view = "setup";
+  if (view === "setup" && CLIENT && !CLIENT.setup_required) view = "dashboard";
   if (ME && VIEW_ACTION[view] && !can(VIEW_ACTION[view])) view = firstAllowed();
   currentView = view;
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
