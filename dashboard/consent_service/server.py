@@ -4961,6 +4961,9 @@ class Handler(BaseHTTPRequestHandler):
         if SETUP_MODE and not SETUP_MODE_ROUTE.fullmatch(path):
             self.send(409, {"error": "Finish the Setup wizard first: no client is set up yet.", "setup_required": True})
             return None
+        if not SETUP_MODE and path.startswith("/api/setup/"):     # the wizard is for first run only: never re-set up a live client
+            self.send(409, {"error": "This system is already set up. To change the client, edit its folder under clients/."})
+            return None
         need = required_action(self.command, path)
         if time.time() - _tick_at[0] > 30 and not SETUP_MODE:     # close finished billing cycles, apply overdue limits
             _tick_at[0] = time.time()
