@@ -4853,7 +4853,9 @@ def setup_activate(user, body=None):
         d["activated"] = {"at": now_iso(), "by": user, "client_dir": str(target)}
         write_tracked(SETUP_DIR / "draft.json", json.dumps(d, indent=1))
         if settings:
-            setup_api.write_env(ROOT.parent / ".env", setup_api.env_updates(draft, target, ROOT.parent, settings))
+            updates = setup_api.env_updates(draft, target, ROOT.parent, settings)
+            setup_api.write_env(ROOT.parent / ".env", updates)
+            os.environ.update(updates)             # the restart keeps this process's environment, and load_env() never overrides it
     audit(user, "setup.activate", f"wrote {target.name}" + ("; connection saved to .env (demo copy), restarting" if settings else "")
           + ("; full-access database key accepted by the admin" if (body or {}).get("acknowledged_full_access") else ""))
     rel = os.path.relpath(target, ROOT.parent)
