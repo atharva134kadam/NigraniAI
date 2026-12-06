@@ -1,0 +1,78 @@
+# C7 Page plan
+
+**Owner:** Member 1 · **Used by:** Member 4 (every page, the wizard's "Pages and alerts" step, Edit setup)
+
+The page plan says, for this client, what each dashboard page and detector can show, and when something is
+missing, why and which setup step fixes it. Pages use it instead of failing or showing empty charts.
+
+Example: [examples/page-plan.hotel.json](examples/page-plan.hotel.json).
+
+**Checker:** `page_plan.check_page_plan(doc)` returns a list of problems (empty = valid). Tests:
+`python dashboard/tests/test_page_plan.py`.
+
+## The route
+
+`GET /api/capabilities`, for any signed-in user. It names no tables, columns or connection settings: every
+`text` is written in the client's own words. The server works it out when it starts, after Activate, after
+each Edit setup, and after the nightly re-scan (`trigger`), and keeps the last result.
+
+## The reply
+
+```json
+{
+  "version": 1,
+  "computed_at": "2026-12-06T10:00:00Z",
+  "trigger": "start | activate | edit | nightly",
+  "sources":   [ { "id", "state", "text" } ],                  each source once
+  "pages":     [ { "id", "state", "missing": [], "off": [] } ], each page once
+  "detectors": [ { "id", "on", "missing": [] } ]               each detector once
+}
+```
+
+### sources[]
+
+| `id` | What |
+|---|---|
+| `database` | The client's database, through the connectors |
+| `app_logs` | The client's app logs, through the log service |
+| `db_logs` | The database's own logs (Supabase API, Auth and Postgres logs; PostgreSQL / MySQL server logs) |
+| `db_activity` | Who read or changed which table (pgAudit, MySQL audit log) |
+
+`state` is one of `connected`, `waiting` (set up, no lines yet), `off` (not set up) or `error`. `text`
+says it in a sentence: `Supabase API and sign-in logs, last line 1 minute ago`.
+
+### pages[]
+
+Page ids are the dashboard's views: `dashboard`, `telemetry`, `consent`, `datamap`, `retention`, `breach`,
+`anomaly`, `ai`, `iam`, `usage`, `readiness`, `evidence`, `account`.
+
+| `state` | Meaning | Must have |
+|---|---|---|
+| `full` | Everything it needs is there | empty `missing` and `off` |
+| `limited` | Works, with named parts switched off | `off` not empty, `missing` empty |
+| `unavailable` | Shows one card: what is missing and the step that adds it | `missing` not empty |
+
+`iam`, `usage` and `account` are always `full`: they read NigraniAI's own data.
+
+- **`missing[]` item:** `{"need", "text", "fix_step"}`. The `need` values are `database`, `people`,
+  `consent_mapping`, `erasure_columns`, `retention_rules`, `app_logs`, `db_logs`, `db_activity`,
+  `history` (not enough log history yet) and `event_mapping`.
+- **`off[]` item:** `{"part", "text", "fix_step"}`, where `part` is a short id the page uses to hide that part
+  (`erasure_tracking`, `who_reads`).
+- **`fix_step`:** the wizard / Edit setup step to send the admin to: `company`, `connect`, `scan`, `people`,
+  `links`, `consent`, `retention`, `logs` or `pages`.
+
+### detectors[]
+
+One entry each for `D1`–`D7` and `ML` (the anomaly model). `on: true` has an empty `missing`. `on: false`
+lists what is missing, in the same shape as a page's `missing[]`.
+
+## What Member 4 builds against it
+
+- **Nav:** a small marker on `limited` and `unavailable` pages.
+- **Unavailable page:** shows only the explanation card with a button to `fix_step`.
+- **Limited page:** shows one banner listing `off[]`, and hides each part by its `part` id.
+- **Dashboard:** shows cards only for `full` and `limited` pages.
+- **Breach Response:** lists the detectors that are off, with the reason.
+
+Until the server route exists, use the example file as a fixture.

@@ -1,0 +1,48 @@
+{
+  "config_version": 2,
+  "people": [
+    {
+      "id": "customer",
+      "label": { "singular": "Customer", "plural": "Customers" },
+      "table": "profiles", "key": "id",
+      "columns": { "name": "full_name", "email": "email", "phone": "phone", "created_at": "created_at" }
+    },
+    {
+      "id": "guest",
+      "label": { "singular": "Guest", "plural": "Guests" },
+      "table": "booking_guests", "key": "id",
+      "columns": { "name": "full_name", "email": "email", "phone": "phone", "created_at": "created_at" }
+    }
+  ],
+  "links": [
+    { "person": "customer", "label": "Bookings", "on_erasure": "keep", "hold": "L1",
+      "path": [ { "table": "bookings", "column": "user_id", "to": "profiles.id" } ] },
+    { "person": "customer", "label": "Payments", "on_erasure": "keep", "hold": "L1",
+      "path": [ { "table": "payments", "column": "user_id", "to": "profiles.id" } ] },
+    { "person": "customer", "label": "Reviews", "on_erasure": "report",
+      "path": [ { "table": "reviews", "column": "user_id", "to": "profiles.id" } ] },
+    { "person": "customer", "label": "Guests on their bookings", "on_erasure": "delete",
+      "path": [ { "table": "booking_guests", "column": "booking_id", "to": "bookings.id" },
+                { "table": "bookings", "column": "user_id", "to": "profiles.id" } ] }
+  ],
+  "session_tables": [],
+  "activity": [
+    { "person": "customer", "label": "Booking", "time": "created_at",
+      "path": [ { "table": "bookings", "column": "user_id", "to": "profiles.id" } ] }
+  ],
+  "personal_data": [
+    { "table": "profiles", "column": "full_name", "category": "name" },
+    { "table": "profiles", "column": "email", "category": "contact" },
+    { "table": "profiles", "column": "phone", "category": "contact" },
+    { "table": "profiles", "column": "avatar_url", "category": "other" },
+    { "table": "booking_guests", "column": "full_name", "category": "name" },
+    { "table": "booking_guests", "column": "email", "category": "contact" },
+    { "table": "booking_guests", "column": "phone", "category": "contact" },
+    { "table": "booking_guests", "column": "id_number", "category": "government_id" },
+    { "table": "booking_guests", "column": "age", "category": "other" },
+    { "table": "booking_guests", "column": "gender", "category": "other" },
+    { "table": "bookings", "column": "special_request", "category": "free_text" },
+    { "table": "reviews", "column": "comment", "category": "free_text" },
+    { "table": "payments", "column": "gateway_payment_id", "category": "financial" }
+  ]
+}
