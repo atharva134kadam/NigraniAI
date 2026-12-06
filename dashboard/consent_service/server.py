@@ -66,6 +66,7 @@ import client_config
 import dpdp_baseline
 import log_store
 import setup_api
+import shop_db                       # after setup_api, which puts dashboard/ (the connectors package) on the path
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -89,8 +90,6 @@ def load_env():
 
 
 load_env()
-SHOP_URL = os.getenv("SHOP_SUPABASE_URL", "").rstrip("/")
-SHOP_KEY = os.getenv("SHOP_SUPABASE_SERVICE_KEY", "")
 AUTH_URL = os.getenv("SUPABASE_URL", "").rstrip("/")          # NigraniAI project (dashboard login)
 AUTH_ANON = os.getenv("GUARDRAIL_ANON_KEY", "")
 GR_SCHEMA = os.getenv("SUPABASE_DB_SCHEMA", "guardrail")
@@ -132,6 +131,8 @@ CLIENT = CLIENT_CFG["client"]
 ENTITY_MAP = CLIENT_CFG["entity_map"]
 CLIENT_NAME = CLIENT["name"]
 CLIENT_ID = CLIENT["client_id"]
+# The client's own database, read-only, whatever kind it is (Supabase, PostgreSQL, MySQL): see shop_db.py.
+DB = shop_db.ShopDB(CLIENT["database"]["env_prefix"])
 # Starting rule sets (and the DPDP floor, see baseline_of): the client folder's own copy, else its template's.
 _starting = {n: client_config.starting_file(CLIENT_CFG, f"default_{n}.json") for n in ("policy", "retention", "breach", "datamap")}
 _missing = [n for n, f in _starting.items() if f is None]
@@ -145,53 +146,10 @@ for _k, _v in (("CLIENT_NAME", CLIENT_NAME), ("CLIENT_ID", CLIENT_ID)) if not SE
               f"using client.json ({CLIENT_CFG['dir']})", file=sys.stderr)
 
 
-# ---------------------------------------------------------------- Supabase (read-only)
-def shop_get(path, params=None, accept_openapi=False, count=False):
-    """GET from the shop database. With count=True returns (rows, total) using count=exact."""
-    url = f"{SHOP_URL}/rest/v1{path}"
-    if params:
-        url += "?" + urllib.parse.urlencode(params)
-    headers = {"apikey": SHOP_KEY, "Authorization": f"Bearer {SHOP_KEY}"}
-    if accept_openapi:
-        headers["Accept"] = "application/openapi+json"
-    if count:
-        headers["Prefer"] = "count=exact"
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    # Retry transient failures (network, timeouts, 5xx); a 4xx is a real answer.
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                if count:
-                    total = (r.headers.get("Content-Range") or "*/0").split("/")[-1]
-                    return json.load(r), int(total) if total.isdigit() else None
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            if e.code < 500 or attempt == 2:
-                raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            if attempt == 2:
-                raise
-        time.sleep(0.4 * (attempt + 1))
-
-
-_schema_cache = {"at": 0, "value": None}
-_schema_lock = threading.Lock()
-
-
+# ---------------------------------------------------------------- the client's database (read-only, shop_db.py)
 def shop_schema():
-    with _schema_lock:
-        return _shop_schema()
-
-
-def _shop_schema():
-    if time.time() - _schema_cache["at"] > 30 or _schema_cache["value"] is None:
-        spec = shop_get("/", accept_openapi=True)
-        tables = {}
-        for name, d in (spec.get("definitions") or {}).items():
-            tables[name] = [{"name": c, "type": p.get("format") or p.get("type") or ""}
-                            for c, p in (d.get("properties") or {}).items()]
-        _schema_cache.update(at=time.time(), value=tables)
-    return _schema_cache["value"]
+    """{table: [{name, type}]} of the client's database, refreshed every 30 seconds."""
+    return DB.schema()
 
 
 def shop_rows(table, columns):
@@ -204,15 +162,8 @@ def shop_rows(table, columns):
     keep = [c for c in wanted if c not in BLOCKED_COLUMNS]
     if not keep:
         return {"columns": [], "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": []}
-    rows, off = [], 0
-    while True:
-        # select=* then project: column names in this schema may contain dots/parentheses.
-        page = shop_get(f"/{urllib.parse.quote(table)}", {"select": "*", "limit": 1000, "offset": off})
-        rows += [{c: r.get(c) for c in keep} for r in page]
-        if len(page) < 1000:
-            break
-        off += 1000
-    return {"columns": keep, "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": rows}
+    rows = DB.all_rows(table, keep)
+    return {"columns": keep, "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": [{c: r.get(c) for c in keep} for r in rows]}
 
 
 # ---------------------------------------------------------------- filtered queries (server-side counts and pages)
@@ -222,7 +173,7 @@ FILTER_OPS = {"lt", "lte", "gt", "gte", "eq", "neq"}
 
 
 def shop_query(table, columns, filters, order=None, limit=50, offset=0):
-    """Filtered, ordered, paged rows of a shop table plus the exact total.
+    """Filtered, ordered, paged rows of a table plus the exact total.
 
     Filters are "column.op.value" with op in lt/lte/gt/gte/eq/neq/is/null/notnull.
     Filtering on blocked (personal) columns is refused; returned rows are minimised.
@@ -231,42 +182,34 @@ def shop_query(table, columns, filters, order=None, limit=50, offset=0):
     if table not in schema:
         raise ValueError(f"unknown table: {table}")
     existing = [c["name"] for c in schema[table]]
-    params = [("select", "*"), ("limit", str(max(0, min(int(limit), 1000)))), ("offset", str(max(0, int(offset))))]
+    where = []
     for f in filters:
         parts = f.split(".", 2)
         col, op = parts[0], parts[1] if len(parts) > 1 else ""
         val = parts[2] if len(parts) > 2 else ""
         if not SAFE_COL.match(col) or col not in existing or col in BLOCKED_COLUMNS:
             raise ValueError(f"cannot filter on column: {col}")
-        if op == "null":
-            params.append((col, "is.null"))
+        if op == "null" or (op == "is" and val == "null"):
+            where.append([col, "is_null", None])
         elif op == "notnull":
-            params.append((col, "not.is.null"))
-        elif op == "is" and val in ("true", "false", "null"):
-            params.append((col, f"is.{val}"))
+            where.append([col, "not_null", None])
+        elif op == "is" and val in ("true", "false"):
+            where.append([col, "eq", val == "true"])
         elif op in FILTER_OPS and SAFE_VAL.match(val):
-            params.append((col, f"{op}.{val}"))
+            where.append([col, op, val])
         else:
             raise ValueError(f"invalid filter: {f}")
+    sort = None
     if order:
         col, _, direction = order.partition(".")
         if not SAFE_COL.match(col) or col not in existing or direction not in ("asc", "desc"):
             raise ValueError(f"invalid order: {order}")
-        params.append(("order", f"{col}.{direction}.nullslast"))
-    rows, total = shop_get(f"/{urllib.parse.quote(table)}", params, count=True)
+        sort = f"{col} {direction.upper()}"
     wanted = existing if columns == ["*"] else [c for c in columns if c in existing]
     keep = [c for c in wanted if c not in BLOCKED_COLUMNS]
+    rows = DB.select(table, keep or "*", where or None, sort, max(0, min(int(limit), 1000)), max(0, int(offset)))
+    total = DB.count(table, where or None)
     return {"columns": keep, "rows": [{c: r.get(c) for c in keep} for r in rows], "total": total}
-
-
-def _all(table, select="*", extra=None):
-    rows, off = [], 0
-    while True:
-        page = shop_get(f"/{table}", [("select", select), ("limit", "1000"), ("offset", str(off))] + list(extra or []))
-        rows += page
-        if len(page) < 1000:
-            return rows
-        off += 1000
 
 
 def _ts(v):
@@ -276,7 +219,6 @@ def _ts(v):
         return None
 
 
-ERASED_EMAIL = re.compile(r"erased|deleted|anonym|redacted|\.invalid$", re.I)
 
 
 def _key(label):
@@ -285,117 +227,45 @@ def _key(label):
 
 
 def erasure_labels():
-    """{key: label} for every check and "remaining" count in /api/retention/erasure, from the entity map,
-    so the dashboard can show any client's keys without knowing them."""
-    em = ENTITY_MAP
-    p, e = em["principal"], em["erasure"]
+    """{key: label} for every check and "remaining" count in /api/retention/erasure, from the entity map's
+    main kind of person (all its links, including those through middle tables), so the dashboard can show
+    any client's keys without knowing them."""
+    p = shop_db.first_person(ENTITY_MAP)
+    if not p:
+        return {}
+    c, e = p["columns"], p.get("erasure") or {}
+    links = shop_db.links_of(ENTITY_MAP, p)
+    sessions = shop_db.links_of(ENTITY_MAP, p, "session_tables")
     labels = {}
-    if p.get("name") and e.get("anonymised_name"):
+    if c.get("name") and e.get("anonymised_name"):
         labels["profile_anonymised"] = "Profile anonymised"
-    if p.get("email"):
+    if c.get("email"):
         labels["email_replaced"] = "Email replaced"
-    if p.get("phone"):
+    if c.get("phone"):
         labels["phone_removed"] = "Phone removed"
     if e.get("marketing_column"):
         labels["marketing_off"] = "Marketing off"
-    for ln in em["linked"]:
+    for ln in links:
         if ln["on_erasure"] == "delete":
             labels[f"{_key(ln['label'])}_deleted"] = f"{ln['label']} deleted"
-    if em.get("sessions"):
+    if sessions:
         labels["sessions_revoked"] = "Sessions revoked"
-    for ln in em["linked"]:
+    for ln in links:
         if ln["on_erasure"] != "keep":
             labels[_key(ln["label"])] = ln["label"]
-    if em.get("sessions"):
+    if sessions:
         labels["active_sessions"] = "Active sessions"
     return labels
 
 
 def erasure_status(delay_seconds, marketing_column):
-    """Erasure requests with a per-customer checklist, computed here so the
-    browser gets only true/false answers, never the personal data itself."""
-    now = datetime.now(timezone.utc)
-    cols = [c["name"] for c in shop_schema().get("customers", [])]
-    if marketing_column and marketing_column not in cols:
-        marketing_column = ""
-    reqs = _all("customers", "*", [("or", "(deletion_requested_at.not.is.null,erased_at.not.is.null)")])
-    if not reqs:
-        return {"requests": [], "labels": erasure_labels(), "checked_at": now.isoformat(timespec="seconds")}
-    ids = ",".join(str(r["id"]) for r in reqs)
-    count_by = lambda rows, key: {str(k): sum(1 for r in rows if str(r.get(key)) == str(k)) for k in {r.get(key) for r in rows}}
-    addresses = count_by(_all("customer_addresses", "customer_id", [("customer_id", f"in.({ids})")]), "customer_id")
-    wishlist = count_by(_all("customer_wishlist", "customer_id", [("customer_id", f"in.({ids})")]), "customer_id")
-    reviews = count_by(_all("product_reviews", "customer_id", [("customer_id", f"in.({ids})")]), "customer_id")
-    users = ",".join(str(r["auth_user_id"]) for r in reqs if r.get("auth_user_id") is not None) or "0"
-    tokens = _all("auth_refresh_tokens", "user_id,revoked,expires_at", [("user_id", f"in.({users})")])
-    active = {}
-    for t in tokens:
-        exp = _ts(t.get("expires_at"))
-        if not t.get("revoked") and exp and exp > now:
-            active[str(t["user_id"])] = active.get(str(t["user_id"]), 0) + 1
-    out = []
-    for r in reqs:
-        asked = _ts(r.get("deletion_requested_at"))
-        done = _ts(r.get("erased_at"))
-        due = asked + timedelta(seconds=delay_seconds) if asked else None
-        cid = str(r["id"])
-        checks = {
-            "profile_anonymised": (r.get("name") or "").strip().lower() == "erased customer",
-            "email_replaced": bool(ERASED_EMAIL.search(r.get("email") or "")) or not r.get("email"),
-            "phone_removed": not r.get("phone"),
-            "marketing_off": (r.get(marketing_column) in (False, None)) if marketing_column else None,
-            "addresses_deleted": addresses.get(cid, 0) == 0,
-            "wishlist_deleted": wishlist.get(cid, 0) == 0,
-            "sessions_revoked": active.get(str(r.get("auth_user_id")), 0) == 0,
-        }
-        remaining = {"addresses": addresses.get(cid, 0), "wishlist": wishlist.get(cid, 0),
-                     "active_sessions": active.get(str(r.get("auth_user_id")), 0), "reviews": reviews.get(cid, 0)}
-        complete = all(v for v in checks.values() if v is not None)
-        if done and complete:
-            status = "completed" if not due or done <= due else "completed_late"
-        elif done:
-            status = "incomplete"            # marked erased, but data remains
-        else:
-            status = "overdue" if due and now > due else "pending"
-        out.append({"id": cid, "requested_at": r.get("deletion_requested_at"), "erased_at": r.get("erased_at"),
-                    "due_at": due.isoformat() if due else None, "status": status, "checks": checks, "remaining": remaining})
-    return {"requests": sorted(out, key=lambda x: str(x["requested_at"]), reverse=True), "labels": erasure_labels(),
-            "checked_at": now.isoformat(timespec="seconds")}
+    """Erasure requests of the client's main kind of person, each with its checklist (shop_db.py)."""
+    return shop_db.erasure_status(DB, ENTITY_MAP, erasure_labels(), delay_seconds, marketing_column)
 
 
 def inactivity_status(after_days, notice_hours, limit=200):
-    """Customers approaching or past the inactivity erasure deadline.
-    Last activity = latest sign-in (session token issued) or order."""
-    now = datetime.now(timezone.utc)
-    custs = _all("customers", "id,auth_user_id,erased_at")
-    last_login, last_order = {}, {}
-    for t in _all("auth_refresh_tokens", "user_id,created_at"):
-        k, v = str(t["user_id"]), t.get("created_at")
-        if v and v > last_login.get(k, ""):
-            last_login[k] = v
-    for o in _all("customer_orders", "customer_id,created_at"):
-        k, v = str(o["customer_id"]), o.get("created_at")
-        if v and v > last_order.get(k, ""):
-            last_order[k] = v
-    keep, notice = timedelta(days=after_days), timedelta(hours=notice_hours)
-    rows = []
-    for c in custs:
-        if c.get("erased_at"):
-            continue
-        cands = [x for x in (last_login.get(str(c.get("auth_user_id"))), last_order.get(str(c["id"]))) if x]
-        last = _ts(max(cands)) if cands else None
-        if not last:
-            rows.append({"id": str(c["id"]), "last_activity": None, "erase_at": None, "notify_at": None, "status": "no_activity"})
-            continue
-        erase_at = last + keep
-        notify_at = erase_at - notice
-        status = "overdue" if now >= erase_at else "notify" if now >= notify_at else "ok"
-        rows.append({"id": str(c["id"]), "last_activity": last.isoformat(), "erase_at": erase_at.isoformat(),
-                     "notify_at": notify_at.isoformat(), "status": status})
-    rows.sort(key=lambda r: r["erase_at"] or "9999")
-    counts = {s: sum(1 for r in rows if r["status"] == s) for s in ("overdue", "notify", "ok", "no_activity")}
-    return {"customers": len(rows), "counts": counts, "next": next((r for r in rows if r["status"] == "ok"), None),
-            "attention": [r for r in rows if r["status"] in ("overdue", "notify")][:limit]}
+    """People approaching or past the inactivity erasure deadline (shop_db.py)."""
+    return shop_db.inactivity_status(DB, ENTITY_MAP, after_days, notice_hours, limit)
 
 
 # ---------------------------------------------------------------- auth (NigraniAI users)
@@ -647,29 +517,12 @@ KIND_OF = {"policy": "policy", "retention-policy": "retention", "breach-policy":
 
 
 # ---------------------------------------------------------------- privacy-safe customer lookup
-EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
+EMAIL_RE = shop_db.EMAIL_RE
 
 
 def lookup_customers(q):
-    """Exact email, or phone by its last 10 digits -> matching customer ids only.
-
-    The browser never receives emails or phones; staff type the full value they
-    already know and get back only the customer number. Partial or wildcard
-    queries are refused so the endpoint cannot be used to browse personal data.
-    """
-    q = (q or "").strip()
-    if EMAIL_RE.match(q):
-        kind = "email"
-        rows = shop_get("/customers", {"select": "id", "email": f"eq.{q}"})
-        if not rows and q != q.lower():
-            rows = shop_get("/customers", {"select": "id", "email": f"eq.{q.lower()}"})
-    else:
-        digits = re.sub(r"\D", "", q)
-        if len(digits) < 10 or re.search(r"[^\d\s+()\-]", q):
-            raise ValueError("Enter a full email address or a phone number with at least 10 digits.")
-        kind = "phone"
-        rows = shop_get("/customers", {"select": "id", "phone": f"like.*{digits[-10:]}"})
-    return kind, sorted({r["id"] for r in rows})
+    """Exact email, or phone by its last 10 digits -> matching people's ids only (shop_db.lookup_people)."""
+    return shop_db.lookup_people(DB, ENTITY_MAP, q)
 
 
 # ---------------------------------------------------------------- breach detection (NigraniAI logs, caller's token)
@@ -2364,7 +2217,7 @@ def system_status():
             "service": {"started_at": _started_at, "uptime_s": int(time.time() - _started_epoch), "port": PORT, "allowed_origins": sorted(ORIGINS)},
             "guardrail": {"url": AUTH_URL, "schema": GR_SCHEMA, "user_admin": bool(GR_SERVICE_KEY)},
             "log_store": log_store.status(),
-            "shop": {"url": SHOP_URL, "configured": bool(SHOP_URL and SHOP_KEY), "tables": len(_schema_cache["value"] or {}) or None},
+            "shop": {"kind": DB.kind, "url": DB.public_url(), "configured": DB.configured(), "tables": DB.cached_table_count()},
             "ai": {"configured": bool(AI_KEY), "provider": "Groq" if "groq" in AI_BASE else "xAI", "model": ai_model() if AI_KEY else None, "context_chars": AI_CTX_CHARS},
             "stores": stores, "incidents": len(reg["incidents"]), "triaged_signals": len(reg["triage"]),
             "iam": {"policies": len(iam["policies"]), "groups": len(iam["groups"]), "users_with_access": len(iam["users"])},
@@ -3302,8 +3155,7 @@ def _gr_pages(table, params, token, cap=DATAMAP_ROW_CAP):
 
 def _row_count(table):
     try:
-        _, total = shop_get(f"/{urllib.parse.quote(table)}", {"limit": "0"}, count=True)
-        return total
+        return DB.count(table)
     except Exception:
         return None
 
@@ -3471,8 +3323,8 @@ def _dm_compute(ctx, flows, actor, started, log_rows, truncated, since):
         mode = re.search(r"mode=(\w+)", rzp.get("message") or "")
         mode_txt = " (mode %s)" % mode.group(1) if mode else ""
         detected["razorpay"] = f"{rzp.get('service')} logs Razorpay events{mode_txt}, last {(rzp.get('logged_at') or '')[:10]}"
-    if SHOP_URL:
-        detected["supabase-shop"] = f"The shop database is hosted at {urllib.parse.urlparse(SHOP_URL).hostname}"
+    if DB.host():
+        detected["supabase-shop" if DB.kind == "supabase" else "database-host"] = f"The shop database is hosted at {DB.host()}"
     if AUTH_URL:
         detected["supabase-logs"] = f"Application logs are stored at {urllib.parse.urlparse(AUTH_URL).hostname}"
     procs = [dict(p) for p in cfg.get("processors") or []]
@@ -3783,18 +3635,11 @@ def read_pii():
 
 
 def _fk_map():
-    """Declared foreign keys from the API description, if the database has any."""
-    out = {}
+    """Declared foreign keys, if the database has any: {(table, column): "ref_table.ref_column"}."""
     try:
-        spec = shop_get("/", accept_openapi=True)
-        for t, d in (spec.get("definitions") or {}).items():
-            for c, p in (d.get("properties") or {}).items():
-                m = re.search(r"<fk table='([^']+)' column='([^']+)'", p.get("description") or "")
-                if m:
-                    out[(t, c)] = f"{m.group(1)}.{m.group(2)}"
+        return {(f["table"], f["column"]): f"{f['ref_table']}.{f['ref_column']}" for f in DB.foreign_keys()}
     except Exception:
-        pass
-    return out
+        return {}
 
 
 def pii_scan_columns(actor):
@@ -3807,7 +3652,7 @@ def pii_scan_columns(actor):
     fks = _fk_map()
     def sample(t):
         try:
-            return shop_get(f"/{urllib.parse.quote(t)}", {"select": "*", "limit": str(PII_SAMPLE)})
+            return DB.select(t, "*", limit=PII_SAMPLE)
         except Exception:
             return []
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -3832,7 +3677,7 @@ def pii_scan_columns(actor):
         # links: ids of tables about people, to infer links from the values when no foreign key is declared
         def ids_of(t):
             try:
-                return {str(r.get("id")) for r in shop_get(f"/{urllib.parse.quote(t)}", {"select": "id", "limit": "5000"}) if r.get("id") is not None}
+                return {str(r.get("id")) for r in DB.select(t, ["id"], limit=5000) if r.get("id") is not None}
             except Exception:
                 return set()
         # tables that ARE people (the principal, user / member / staff tables), the only targets links are inferred to
@@ -4635,7 +4480,7 @@ def central_report(kind="periodic"):
                                    "critical": dms.get("gaps_critical"), "high": dms.get("gaps_high")},
                        "integrity": {"ok": ig.get("ok"), "checked_at": ig.get("checked_at"), "problem_count": ig.get("problem_count")},
                        "breach": {"open": len(open_inc), "overdue": overdue}},
-            "services": {"uptime_s": int(time.time() - _started_epoch), "shop": bool(SHOP_URL and SHOP_KEY), "logs": bool(AUTH_URL),
+            "services": {"uptime_s": int(time.time() - _started_epoch), "shop": DB.configured(), "logs": bool(AUTH_URL),
                          "ai": {"configured": bool(AI_KEY), "provider": "Groq" if "groq" in AI_BASE else "xAI"},
                          "payments": {"online": bool(RZP_KEY_ID and RZP_SECRET), "test_mode": RZP_KEY_ID.startswith("rzp_test_")}}}
 
@@ -4987,7 +4832,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path)
         if path.path == "/api/health":
-            return self.send(200, {"ok": True, "shop_configured": bool(SHOP_URL and SHOP_KEY), "log_store": log_store.settings()["store"],
+            return self.send(200, {"ok": True, "shop_configured": DB.configured(), "log_store": log_store.settings()["store"],
                                    "setup_required": SETUP_MODE})
         if path.path == "/api/billing":
             return self.billing("GET", path.path)
@@ -5509,7 +5354,7 @@ def main():
             sys.exit(f"Error: {e}")
     needed = {"SUPABASE_URL": AUTH_URL, "GUARDRAIL_ANON_KEY": AUTH_ANON}
     if not SETUP_MODE:
-        needed.update({"SHOP_SUPABASE_URL": SHOP_URL, "SHOP_SUPABASE_SERVICE_KEY": SHOP_KEY})
+        needed.update(DB.required_settings())          # only the settings of the client's kind of database
     missing = [k for k, v in needed.items() if not v]
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
