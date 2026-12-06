@@ -13,8 +13,19 @@ Example: [examples/page-plan.hotel.json](examples/page-plan.hotel.json).
 ## The route
 
 `GET /api/capabilities`, for any signed-in user. It names no tables, columns or connection settings: every
-`text` is written in the client's own words. The server works it out when it starts, after Activate, after
-each Edit setup, and after the nightly re-scan (`trigger`), and keeps the last result.
+`text` is written in the client's own words.
+
+- **How it's worked out:** `page_plan.build_plan()` turns facts about the client into the plan.
+  `server.capability_facts()` collects those facts: whether the database can be read, the newest line of each
+  log source, and the setup (people, consent and erasure columns, activity signals, retention rules, detectors).
+- **Caching:** the result is kept for 5 minutes. `trigger` is `start` for the first plan after the service
+  starts and `refresh` after that. `activate`, `edit` and `nightly` come with Edit setup and the nightly re-scan.
+- **Which logs count:** NigraniAI's shared Supabase log tables have no client column, so they count only for a
+  client whose `client.json` says `"logs": {"source": "guardrail_tables"}` (ShopSmart). A client using the log
+  service (`log_service`) counts only its own lines in ClickHouse. Until those arrive, `app_logs` is `waiting`
+  and `db_activity` is `off`.
+- **A detector's `on`** means it has the data it needs. Whether the admin switched it off is still in the
+  breach settings.
 
 ## The reply
 
@@ -22,7 +33,7 @@ each Edit setup, and after the nightly re-scan (`trigger`), and keeps the last r
 {
   "version": 1,
   "computed_at": "2026-12-06T10:00:00Z",
-  "trigger": "start | activate | edit | nightly",
+  "trigger": "start | refresh | activate | edit | nightly",
   "sources":   [ { "id", "state", "text" } ],                  each source once
   "pages":     [ { "id", "state", "missing": [], "off": [] } ], each page once
   "detectors": [ { "id", "on", "missing": [] } ]               each detector once
@@ -75,4 +86,4 @@ lists what is missing, in the same shape as a page's `missing[]`.
 - **Dashboard:** shows cards only for `full` and `limited` pages.
 - **Breach Response:** lists the detectors that are off, with the reason.
 
-Until the server route exists, use the example file as a fixture.
+The route is live; the example file is still a handy fixture for tests.

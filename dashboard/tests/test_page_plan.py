@@ -55,5 +55,57 @@ class PagePlan(unittest.TestCase):
         self.assertIn("unknown key", self.problems(lambda d: d.update(client="hotel")))
 
 
+DETECTORS = [{"id": f"D{i}", "source": "database_logs" if i in (4, 6) else "activity_logs"} for i in range(1, 8)]
+FULL = {"database": {"state": "connected", "tables": 12, "kind": "Supabase"},
+        "app_logs": {"state": "connected", "last_ago": "1 minute ago"}, "db_logs": {"state": "off"},
+        "db_activity": {"state": "connected", "last_ago": "2 minutes ago"}, "people": "Customers",
+        "consent_mapping": True, "erasure_columns": True, "activity_signals": True, "retention_rules": True,
+        "detectors": DETECTORS}
+
+
+class BuildPlan(unittest.TestCase):
+    def plan(self, **change):
+        f = copy.deepcopy(FULL)
+        f.update(change)
+        out = pp.build_plan(f, "2026-12-06T10:00:00Z", "start")
+        self.assertEqual(pp.check_page_plan(out), [], "every built plan follows C7")
+        return {p["id"]: p for p in out["pages"]}, {d["id"]: d for d in out["detectors"]}, out
+
+    def test_everything_connected(self):
+        pages, dets, out = self.plan()
+        self.assertEqual({p["state"] for p in pages.values()}, {"full"})
+        self.assertTrue(all(d["on"] for d in dets.values()))
+        self.assertEqual(out["sources"][0]["text"], "Reading 12 tables, read-only (Supabase)")
+
+    def test_like_the_hotel(self):
+        pages, dets, _ = self.plan(app_logs={"state": "off"}, db_activity={"state": "off"}, consent_mapping=False,
+                                   erasure_columns=False)
+        self.assertEqual(pages["telemetry"]["state"], "unavailable")
+        self.assertEqual(pages["consent"]["missing"][0]["need"], "consent_mapping")
+        self.assertEqual([o["part"] for o in pages["retention"]["off"]], ["erasure_tracking"])
+        self.assertEqual(pages["breach"]["missing"][0]["need"], "app_logs", "no log source at all")
+        self.assertEqual(pages["anomaly"]["state"], "unavailable")
+        self.assertFalse(any(d["on"] for d in dets.values()))
+
+    def test_only_app_logs(self):
+        pages, dets, _ = self.plan(db_activity={"state": "off"})
+        self.assertEqual([d for d in dets if not dets[d]["on"]], ["D4", "D6"])
+        self.assertEqual(pages["breach"]["off"][0]["text"], "2 of 8 checks are off: see the list")
+        self.assertEqual(pages["datamap"]["off"][0]["part"], "who_reads")
+
+    def test_database_down_and_no_people(self):
+        pages, _, out = self.plan(database={"state": "error", "tables": 0, "kind": "MySQL"})
+        self.assertEqual(pages["consent"]["missing"][0]["fix_step"], "connect")
+        self.assertEqual(pages["retention"]["missing"][0]["need"], "database")
+        self.assertEqual(out["sources"][0]["state"], "error")
+        pages, _, _ = self.plan(people=None)
+        self.assertEqual(pages["retention"]["missing"][0]["need"], "people")
+
+    def test_waiting_and_ago(self):
+        _, _, out = self.plan(app_logs={"state": "waiting"})
+        self.assertEqual(out["sources"][1]["text"], "Set up, no app log lines yet")
+        self.assertEqual([pp.ago(s) for s in (5, 60, 7200, 3 * 86400)], ["just now", "1 minute ago", "2 hours ago", "3 days ago"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

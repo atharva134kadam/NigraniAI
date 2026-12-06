@@ -66,6 +66,7 @@ import client_config
 import dpdp_baseline
 import log_store
 import setup_api
+import page_plan
 import shop_db                       # after setup_api, which puts dashboard/ (the connectors package) on the path
 
 ROOT = Path(__file__).resolve().parent
@@ -266,6 +267,75 @@ def erasure_status(delay_seconds, marketing_column):
 def inactivity_status(after_days, notice_hours, limit=200):
     """People approaching or past the inactivity erasure deadline (shop_db.py)."""
     return shop_db.inactivity_status(DB, ENTITY_MAP, after_days, notice_hours, limit)
+
+
+# ---------------------------------------------------------------- page plan (contract C7): GET /api/capabilities
+CAPS_TTL = 300
+_caps = {"at": 0.0, "value": None, "runs": 0}
+_caps_lock = threading.Lock()
+DB_NAMES = {"supabase": "Supabase", "postgres": "PostgreSQL", "mysql": "MySQL"}
+
+
+def _latest(read):
+    """{"state", "last_ago"} from a read of the newest line: connected / off (no lines) / error."""
+    try:
+        rows = read()
+    except Exception as e:
+        sys.stderr.write(f"[consent] page plan: a log source can't be read: {type(e).__name__}: {e}\n")
+        return {"state": "error", "last_ago": None}
+    t = _ts((rows or [{}])[0].get("logged_at")) if rows else None
+    if not t:
+        return {"state": "off", "last_ago": None}
+    return {"state": "connected", "last_ago": page_plan.ago((datetime.now(timezone.utc) - t).total_seconds())}
+
+
+def capability_facts(token):
+    """What the page plan is built from: the database, the log sources and the client's setup (page_plan.build_plan)."""
+    newest = [("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")]
+    try:
+        database = {"state": "connected", "tables": len(DB.schema()), "kind": DB_NAMES.get(DB.kind, DB.kind)}
+    except Exception as e:
+        sys.stderr.write(f"[consent] page plan: the client's database can't be read: {type(e).__name__}: {e}\n")
+        database = {"state": "error", "tables": 0, "kind": DB_NAMES.get(DB.kind, DB.kind)}
+    # Logs sent to the log service live in ClickHouse under this client's id. NigraniAI's shared Supabase log
+    # tables have no client column (they hold ShopSmart's logs), so they count only for a client set up to use them.
+    shared = (CLIENT.get("logs") or {}).get("source", "guardrail_tables") == "guardrail_tables"
+    if shared or log_store.enabled():
+        app = _latest(lambda: gr_get("activity_logs", newest, token))
+    else:
+        app = {"state": "off", "last_ago": None}
+    if app["state"] == "off" and not shared:
+        app["state"] = "waiting"                     # the log service was chosen in setup; nothing can be read yet
+    activity = _latest(lambda: gr_get("database_logs", newest, token)) if shared else {"state": "off", "last_ago": None}
+    p = shop_db.first_person(ENTITY_MAP)
+    e = (p or {}).get("erasure") or {}
+    fm = read_doc("policy").get("field_map") or {}
+    return {
+        "database": database,
+        "app_logs": app,
+        "db_logs": {"state": "off", "last_ago": None},               # the Supabase log reader comes with the log service work
+        "db_activity": activity,
+        "people": ((p.get("label") or {}).get("plural") or CLIENT["principal_label"]["plural"]) if p and p.get("table") else None,
+        "consent_mapping": bool(fm.get("notice_version") or fm.get("consented_at")),
+        "erasure_columns": bool(e.get("requested_at") or e.get("erased_at")),
+        "activity_signals": bool(p and shop_db.links_of(ENTITY_MAP, p, "activity")),
+        "retention_rules": bool(read_doc("retention").get("rules")),
+        "detectors": [{"id": d["id"], "source": d.get("source")} for d in read_doc("breach").get("detectors") or []],
+    }
+
+
+def capabilities(token, force=False):
+    """The page plan, worked out again when older than CAPS_TTL seconds (first time: trigger "start")."""
+    with _caps_lock:
+        if not force and _caps["value"] and time.time() - _caps["at"] < CAPS_TTL:
+            return _caps["value"]
+    plan = page_plan.build_plan(capability_facts(token), now_iso(), "start" if not _caps["runs"] else "refresh")
+    problems = page_plan.check_page_plan(plan)
+    if problems:
+        sys.stderr.write(f"[consent] page plan breaks contract C7: {'; '.join(problems[:5])}\n")
+    with _caps_lock:
+        _caps.update(at=time.time(), value=plan, runs=_caps["runs"] + 1)
+    return plan
 
 
 # ---------------------------------------------------------------- auth (NigraniAI users)
@@ -4534,7 +4604,7 @@ STORE_ACTIONS = {"policy": ("consent:ReadFindings", "consent:EditPolicy", "conse
                  "retention-policy": ("retention:ReadSchedule", "retention:EditSchedule", "retention:RestoreScheduleVersion"),
                  "breach-policy": ("breach:ReadSignals", "breach:EditDetectors", "breach:RestoreDetectorsVersion")}
 ROUTE_ACTIONS = [
-    ("GET", r"/api/(me|audit|ai/status|iam/catalog|dpdp-baseline|client)", None),
+    ("GET", r"/api/(me|audit|ai/status|iam/catalog|dpdp-baseline|client|capabilities)", None),
     ("GET", r"/api/iam", ("iam:ListUsers", "iam:ListPolicies")),
     ("POST", r"/api/iam/validate", ("iam:ListPolicies", "iam:ManagePolicies")),
     ("POST", r"/api/iam/simulate", "iam:SimulatePolicy"),
@@ -4856,6 +4926,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, pii_view())
             if path.path == "/api/client":
                 return self.send(200, client_config.public_profile(CLIENT_CFG))
+            if path.path == "/api/capabilities":
+                return self.send(200, capabilities(self.token()))
             if path.path == "/api/me" and SETUP_MODE:
                 return self.send(200, {"email": user, "root": user == ROOT_EMAIL, "client": {"name": "", "id": ""},
                                        "allowed": ["setup:Read", "setup:Write"] if user == ROOT_EMAIL else [],
