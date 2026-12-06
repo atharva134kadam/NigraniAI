@@ -1,9 +1,10 @@
 """The page plan (contract C7, docs/contracts/C7-page-plan.md): what each dashboard page and detector can show
 for this client, and why not when it can't. Served at GET /api/capabilities.
 
-This module holds the fixed vocabulary of the contract and check_page_plan(), which every page plan the server
-builds is checked with (and the examples in docs/contracts/examples/). Building the plan from the client's setup
-comes in a later step. Standard library only.
+This module holds the fixed vocabulary of the contract, check_page_plan() (every plan the server builds is checked
+with it, and so are the examples in docs/contracts/examples/), and build_plan(), which turns facts about the client
+(server.py: capability_facts) into the plan. build_plan() reads nothing itself, so it is tested without a database.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ SOURCE_STATES = ("connected", "waiting", "off", "error")
 NEEDS = ("database", "people", "consent_mapping", "erasure_columns", "retention_rules", "app_logs", "db_logs",
          "db_activity", "history", "event_mapping")
 FIX_STEPS = ("company", "connect", "scan", "people", "links", "consent", "retention", "logs", "pages")
-TRIGGERS = ("start", "activate", "edit", "nightly")
+TRIGGERS = ("start", "activate", "edit", "nightly", "refresh")
 DETECTORS = ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "ML")
 
 
@@ -117,3 +118,106 @@ def check_page_plan(doc) -> list[str]:
         if d.get("on") is False and not missing:
             out.append(f"{w}: a detector that is off says what is missing")
     return out
+
+
+# ---------------------------------------------------------------- building the plan
+def _reason(need, text, step):
+    return {"need": need, "text": text, "fix_step": step}
+
+
+def _off(part, text, step):
+    return {"part": part, "text": text, "fix_step": step}
+
+
+def _page(pid, missing=(), off=()):
+    missing, off = list(missing), list(off)
+    state = "unavailable" if missing else "limited" if off else "full"
+    return {"id": pid, "state": state, "missing": missing if missing else [], "off": [] if missing else off}
+
+
+def ago(seconds) -> str:
+    """'just now', '5 minutes ago', '3 hours ago', '2 days ago'."""
+    s = max(0, int(seconds))
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if s >= size:
+            n = s // size
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    return "just now"
+
+
+def build_plan(f: dict, computed_at: str, trigger: str) -> dict:
+    """The page plan (C7) from facts about this client:
+
+        database      {"state": "connected"|"error", "tables": int, "kind": "PostgreSQL"}
+        app_logs      {"state": "connected"|"waiting"|"off"|"error", "last_ago": "5 minutes ago" | None}
+        db_logs       {"state": ...}                     the database's own logs (Supabase log reader: not built yet)
+        db_activity   {"state": ..., "last_ago": ...}    who read or changed which table
+        people        the plural word for the main kind of person, or None when no people table is set up
+        consent_mapping, erasure_columns, activity_signals, retention_rules     true / false
+        detectors     [{"id": "D1", "source": "activity_logs" | "database_logs"}]
+    """
+    who = f.get("people") or "people"
+    src_text = {
+        "database": {"connected": f"Reading {f['database'].get('tables') or 0} tables, read-only ({f['database'].get('kind', 'database')})",
+                     "error": "The database can't be read right now"},
+        "app_logs": {"connected": f"App logs, last line {f['app_logs'].get('last_ago') or 'unknown'}",
+                     "waiting": "Set up, no app log lines yet", "off": "No app logs connected yet",
+                     "error": "The app logs can't be read right now"},
+        "db_logs": {"connected": f"The database's own logs, last line {f['db_logs'].get('last_ago') or 'unknown'}",
+                    "waiting": "Set up, no lines yet", "off": "The database's own logs are not connected yet",
+                    "error": "The database's own logs can't be read right now"},
+        "db_activity": {"connected": f"Database activity, last line {f['db_activity'].get('last_ago') or 'unknown'}",
+                        "waiting": "Set up, no database activity lines yet", "off": "Database activity logs are not switched on",
+                        "error": "Database activity logs can't be read right now"},
+    }
+    sources = [{"id": k, "state": f[k]["state"], "text": src_text[k][f[k]["state"]]} for k in SOURCES]
+    up = {k: f[k]["state"] == "connected" for k in SOURCES}
+    db_ok = up["database"]
+    any_logs = up["app_logs"] or up["db_logs"] or up["db_activity"]
+
+    no_db = _reason("database", "The database can't be read; check its connection", "connect")
+    no_people = _reason("people", f"No table of {who} is set up", "people")
+    no_app = _reason("app_logs", "Needs app logs", "logs")
+    no_act = _reason("db_activity", "Needs database activity logs", "logs")
+
+    detectors = []
+    for d in f.get("detectors") or []:
+        need = no_act if d.get("source") == "database_logs" else no_app
+        on = up["db_activity"] if d.get("source") == "database_logs" else up["app_logs"]
+        detectors.append({"id": d["id"], "on": on, "missing": [] if on else [need]})
+    detectors.append({"id": "ML", "on": up["app_logs"], "missing": [] if up["app_logs"] else [no_app]})
+    off_count = sum(1 for d in detectors if not d["on"])
+
+    pages = [_page("dashboard")]
+    pages.append(_page("telemetry", [] if up["app_logs"] else [_reason("app_logs", "No app log lines to show yet", "logs")]))
+    if not db_ok:
+        consent = _page("consent", [no_db])
+    elif not f.get("people"):
+        consent = _page("consent", [no_people])
+    elif not f.get("consent_mapping"):
+        consent = _page("consent", [_reason("consent_mapping", f"The database has no column recording when {who.lower()} agreed to the privacy notice", "consent")])
+    else:
+        consent = _page("consent")
+    pages.append(consent)
+    pages.append(_page("datamap", [no_db] if not db_ok else [],
+                       [] if up["db_activity"] else [_off("who_reads", "Who reads each table needs database activity logs", "logs")]))
+    if not db_ok:
+        retention = _page("retention", [no_db])
+    elif not f.get("people"):
+        retention = _page("retention", [no_people])
+    elif not f.get("retention_rules"):
+        retention = _page("retention", [_reason("retention_rules", "No retention rules are set", "retention")])
+    else:
+        off = []
+        if not f.get("erasure_columns"):
+            off.append(_off("erasure_tracking", "Erasure requests aren't recorded in the database", "consent"))
+        if not f.get("activity_signals"):
+            off.append(_off("inactivity", f"No sign-in or activity times are linked to {who.lower()}", "links"))
+        retention = _page("retention", [], off)
+    pages.append(retention)
+    pages.append(_page("breach", [] if any_logs else [_reason("app_logs", "Needs at least one log source", "logs")],
+                       [_off("detectors", f"{off_count} of {len(detectors)} checks are off: see the list", "logs")] if off_count else []))
+    pages.append(_page("anomaly", [] if up["app_logs"] else [no_app]))
+    pages += [_page(pid) for pid in ("ai", "iam", "usage", "readiness", "evidence", "account")]
+    return {"version": VERSION, "computed_at": computed_at, "trigger": trigger, "sources": sources, "pages": pages,
+            "detectors": detectors}
