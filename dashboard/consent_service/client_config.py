@@ -1,7 +1,8 @@
 """The client this copy of NigraniAI serves: its client folder (Shared contracts C2, C3, C5).
 
     <client dir>/client.json       who the client is: name, industry, template, what its users are called
-    <client dir>/entity-map.json   which table holds the data principals and what links to them
+    <client dir>/entity-map.json   who the data is about and which tables hold their data (C3; version 2 = C6,
+                                   docs/contracts/C6-entity-map-v2.md; version 1 files are converted on load)
     <client dir>/log-mapping.json  how the client's own log lines map to the NigraniAI Log Format
 
 The folder is NIGRANI_CLIENT_DIR (in dashboard/.env or the environment), relative to the dashboard folder;
@@ -19,10 +20,15 @@ from pathlib import Path
 DASHBOARD = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = "../clients/shopsmart"
 VERSION = 1
+ENTITY_VERSIONS = (1, 2)           # entity-map.json: version 1 (one principal, one-hop links) or 2 (contract C6)
 
 DB_KINDS = ("supabase", "postgres", "mysql")
 LOG_SOURCES = ("guardrail_tables", "log_service")
 ON_ERASURE = ("delete", "anonymise", "report", "keep")
+CATEGORIES = ("name", "contact", "government_id", "financial", "health", "biometric", "children", "location",
+              "credentials", "free_text", "other")      # kinds of personal data (C6); the DPDP baseline reads them
+MAX_HOPS, MAX_PEOPLE = 4, 5
+PERSON_ID = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 # Table and column names as they appear in real databases: letters, digits, _ . ( ) - and spaces
 # (ShopSmart has "marketing_consent(optional)"). They are always quoted or passed as parameters later.
 NAME = re.compile(r"^[A-Za-z0-9_.()\- ]{1,63}$")
@@ -42,7 +48,7 @@ def client_dir() -> Path:
 class _File:
     """Checks for one JSON file; every error says which file and which key."""
 
-    def __init__(self, path: Path, required: bool = True):
+    def __init__(self, path: Path, required: bool = True, versions=(VERSION,)):
         self.path = path
         self.label = f"{path.parent.name}/{path.name}"
         if not path.exists():
@@ -57,9 +63,10 @@ class _File:
         if not isinstance(self.data, dict):
             raise ConfigError(f"{self.label}: must be a JSON object")
         v = self.data.get("config_version")
-        if v != VERSION:
-            raise ConfigError(f"{self.label}: config_version must be {VERSION} (found {v!r}); "
-                              "this NigraniAI version reads version 1 files")
+        if v not in versions:
+            want = " or ".join(map(str, versions))
+            raise ConfigError(f"{self.label}: config_version must be {want} (found {v!r}); "
+                              f"this NigraniAI version reads version {want} files")
 
     def fail(self, key, msg):
         raise ConfigError(f"{self.label}: {key}: {msg}")
@@ -128,7 +135,7 @@ def _link(f: _File, item, where) -> dict:
     return out
 
 
-def _entity_map(f: _File) -> dict:
+def _entity_map_v1(f: _File) -> dict:
     d = f.data
     p = f.obj(d, "principal", "")
     principal = {"table": f.name(p, "table", "principal."), "id": f.name(p, "id", "principal.")}
@@ -184,8 +191,230 @@ def _entity_map(f: _File) -> dict:
             f.fail(w + ".via_auth", "needs principal.auth_link")
         signals.append(sig)
 
-    return {"config_version": VERSION, "principal": principal, "erasure": erasure, "linked": linked,
+    return {"config_version": 1, "principal": principal, "erasure": erasure, "linked": linked,
             "sessions": sessions, "activity_signals": signals}
+
+
+# ---------------------------------------------------------------- entity map version 2 (contract C6)
+def _slug(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "_", (text or "").lower()).strip("_")
+    return s if PERSON_ID.match(s) else "person"
+
+
+def v1_to_v2(v1: dict, singular: str = "") -> dict:
+    """A checked version 1 entity map (_entity_map_v1) as a version 2 file: one person, one-hop paths."""
+    p = v1["principal"]
+    pid, al = _slug(singular), p.get("auth_link")
+    person = {"id": pid, "table": p["table"], "key": p["id"],
+              "columns": {k: p[k] for k in ("name", "email", "phone", "created_at") if p.get(k)}}
+    if al:
+        person["auth_link"] = {k: v for k, v in al.items() if v}
+    er = {k: v for k, v in (v1.get("erasure") or {}).items() if v}
+    if er:
+        person["erasure"] = er
+
+    def path(x):
+        if x.get("via"):
+            return [{"table": x["table"], "column": x["via"], "to": f"{p['table']}.{p['id']}"}]
+        return [{"table": x["table"], "column": x["via_auth"], "to": f"{al['table']}.{al['id']}"}]
+
+    links = [{"person": pid, "label": ln["label"], "path": path(ln), "on_erasure": ln["on_erasure"],
+              **({"hold": ln["hold"]} if ln.get("hold") else {})} for ln in v1.get("linked") or []]
+    s = v1.get("sessions")
+    sessions = [] if not s else [{"person": pid, "path": path(s),
+                                  **{k: s[k] for k in ("revoked", "expires_at", "created_at") if s.get(k)}}]
+    activity = [{"person": pid, "path": path(a), "time": a["time"], "label": a["label"]} for a in v1.get("activity_signals") or []]
+    kinds = {"name": "name", "email": "contact", "phone": "contact"}
+    personal = [{"table": p["table"], "column": p[k], "category": c} for k, c in kinds.items() if p.get(k)]
+    return {"config_version": 2, "people": [person], "links": links, "session_tables": sessions,
+            "activity": activity, "personal_data": personal}
+
+
+def _ref(f: _File, value, where):
+    """'table.column' (split at the last dot, so a schema-qualified table works)."""
+    if not isinstance(value, str) or "." not in value:
+        f.fail(where, "must be 'table.column'")
+    t, c = value.strip().rsplit(".", 1)
+    if not NAME.match(t) or not NAME.match(c):
+        f.fail(where, f"{value!r} is not a valid 'table.column'")
+    return t, c
+
+
+def _path(f: _File, item: dict, where: str, person: dict) -> list:
+    """A list of hops from the table holding the data to the person: each hop says which column of its table
+    points at which 'table.column'; the next hop starts at that table; the last one ends at the person's key
+    (or at the person's sign-in table, through auth_link)."""
+    hops = item.get("path")
+    if not isinstance(hops, list) or not hops:
+        f.fail(where + ".path", "must be a list of 1 to 4 hops")
+    if len(hops) > MAX_HOPS:
+        f.fail(where + ".path", f"has {len(hops)} hops; at most {MAX_HOPS}")
+    out = []
+    for i, h in enumerate(hops):
+        w = f"{where}.path[{i}]"
+        if not isinstance(h, dict):
+            f.fail(w, "must be an object")
+        hop = {"table": f.name(h, "table", w + "."), "column": f.name(h, "column", w + ".")}
+        hop["to_table"], hop["to_column"] = _ref(f, h.get("to"), w + ".to")
+        if out and hop["table"] != out[-1]["to_table"]:
+            f.fail(w + ".table", f"must be {out[-1]['to_table']!r}, where the hop before it ends")
+        out.append(hop)
+    end = (out[-1]["to_table"], out[-1]["to_column"])
+    al = person.get("auth_link")
+    if end != (person["table"], person["key"]) and not (al and end == (al["table"], al["id"])):
+        ok = f"{person['table']}.{person['key']}" + (f" or {al['table']}.{al['id']}" if al else "")
+        f.fail(f"{where}.path[{len(out) - 1}].to", f"the last hop must end at the person: {ok}")
+    return out
+
+
+def _entity_map_v2(f: _File) -> dict:
+    d = f.data
+    known = {"config_version", "people", "links", "session_tables", "activity", "personal_data"}
+    for k in d:
+        if k not in known:
+            f.fail(k, "is not a known key (version 2: people, links, session_tables, activity, personal_data)")
+    items = d.get("people")
+    if not isinstance(items, list) or not items:
+        f.fail("people", f"must list 1 to {MAX_PEOPLE} kinds of people")
+    if len(items) > MAX_PEOPLE:
+        f.fail("people", f"lists {len(items)}; at most {MAX_PEOPLE}")
+    people, ids = [], set()
+    for i, p in enumerate(items):
+        w = f"people[{i}]"
+        if not isinstance(p, dict):
+            f.fail(w, "must be an object")
+        pid = f.text(p, "id", w + ".", pattern=PERSON_ID, max_len=31)
+        if pid in ids:
+            f.fail(w + ".id", f"{pid!r} is used twice")
+        ids.add(pid)
+        person = {"id": pid, "table": f.name(p, "table", w + "."), "key": f.name(p, "key", w + ".")}
+        lab = f.obj(p, "label", w + ".", required=False)
+        person["label"] = None if lab is None else {"singular": f.text(lab, "singular", w + ".label.", max_len=40),
+                                                     "plural": f.text(lab, "plural", w + ".label.", max_len=40)}
+        cols = f.obj(p, "columns", w + ".", required=False) or {}
+        for k in cols:
+            if k not in ("name", "email", "phone", "created_at"):
+                f.fail(f"{w}.columns.{k}", "is not a known column role (name, email, phone, created_at)")
+        person["columns"] = {k: f.name(cols, k, w + ".columns.", required=False) for k in ("name", "email", "phone", "created_at")}
+        al = f.obj(p, "auth_link", w + ".", required=False)
+        person["auth_link"] = None if al is None else {
+            "column": f.name(al, "column", w + ".auth_link."), "table": f.name(al, "table", w + ".auth_link."),
+            "id": f.name(al, "id", w + ".auth_link."), "created_at": f.name(al, "created_at", w + ".auth_link.", False)}
+        e = f.obj(p, "erasure", w + ".", required=False) or {}
+        er = {k: f.name(e, k, w + ".erasure.", required=False) for k in ("requested_at", "erased_at", "marketing_column")}
+        er["anonymised_name"] = f.text(e, "anonymised_name", w + ".erasure.", required=False, max_len=80)
+        person["erasure"] = er
+        people.append(person)
+    by_id = {p["id"]: p for p in people}
+
+    def owner(item, w):
+        pid = f.text(item, "person", w + ".", max_len=31)
+        if pid not in by_id:
+            f.fail(w + ".person", f"{pid!r} is not one of people[].id ({', '.join(by_id)})")
+        return by_id[pid]
+
+    def listed(key):
+        v = d.get(key) or []
+        if not isinstance(v, list):
+            f.fail(key, "must be a list")
+        for i, x in enumerate(v):
+            if not isinstance(x, dict):
+                f.fail(f"{key}[{i}]", "must be an object")
+        return v
+
+    links, labels = [], set()
+    for i, x in enumerate(listed("links")):
+        w = f"links[{i}]"
+        p = owner(x, w)
+        ln = {"person": p["id"], "label": f.text(x, "label", w + ".", max_len=60), "path": _path(f, x, w, p),
+              "on_erasure": f.text(x, "on_erasure", w + ".", choices=ON_ERASURE),
+              "hold": f.text(x, "hold", w + ".", required=False, max_len=40)}
+        if (p["id"], ln["label"].lower()) in labels:
+            f.fail(w + ".label", f"{ln['label']!r} is used twice for {p['id']!r}")
+        labels.add((p["id"], ln["label"].lower()))
+        if ln["on_erasure"] == "keep" and not ln["hold"]:
+            f.fail(w + ".hold", "is required when on_erasure is 'keep' (the retention rule that requires keeping it)")
+        links.append(ln)
+
+    sessions, seen = [], set()
+    for i, x in enumerate(listed("session_tables")):
+        w = f"session_tables[{i}]"
+        p = owner(x, w)
+        if p["id"] in seen:
+            f.fail(w + ".person", f"{p['id']!r} already has a session table")
+        seen.add(p["id"])
+        s = {"person": p["id"], "path": _path(f, x, w, p)}
+        for k in ("revoked", "expires_at", "created_at"):
+            s[k] = f.name(x, k, w + ".", required=False)
+        sessions.append(s)
+
+    activity = []
+    for i, x in enumerate(listed("activity")):
+        w = f"activity[{i}]"
+        p = owner(x, w)
+        activity.append({"person": p["id"], "path": _path(f, x, w, p), "time": f.name(x, "time", w + "."),
+                         "label": f.text(x, "label", w + ".", max_len=60)})
+
+    personal, cells = [], set()
+    for i, x in enumerate(listed("personal_data")):
+        w = f"personal_data[{i}]"
+        c = {"table": f.name(x, "table", w + "."), "column": f.name(x, "column", w + "."),
+             "category": f.text(x, "category", w + ".", choices=CATEGORIES)}
+        if (c["table"], c["column"]) in cells:
+            f.fail(w, f"{c['table']}.{c['column']} is listed twice")
+        cells.add((c["table"], c["column"]))
+        personal.append(c)
+
+    return {"config_version": 2, "people": people, "links": links, "session_tables": sessions,
+            "activity": activity, "personal_data": personal}
+
+
+def _legacy_view(v2: dict) -> dict:
+    """The version 1 keys (principal, erasure, linked, sessions, activity_signals) for the first person and its
+    one-hop links, so code written for version 1 keeps working while it moves to version 2."""
+    p = v2["people"][0]
+    principal = {"table": p["table"], "id": p["key"], **p["columns"], "auth_link": p["auth_link"]}
+
+    def via(path):
+        if len(path) != 1:
+            return None
+        h = path[0]
+        return {"via": h["column"]} if (h["to_table"], h["to_column"]) == (p["table"], p["key"]) else {"via_auth": h["column"]}
+
+    linked = []
+    for ln in v2["links"]:
+        v = via(ln["path"]) if ln["person"] == p["id"] else None
+        if v:
+            linked.append({"table": ln["path"][0]["table"], **v, "label": ln["label"], "on_erasure": ln["on_erasure"], "hold": ln["hold"]})
+    sessions = None
+    for s in v2["session_tables"]:
+        v = via(s["path"]) if s["person"] == p["id"] else None
+        if v:
+            sessions = {"table": s["path"][0]["table"], **v, **{k: s[k] for k in ("revoked", "expires_at", "created_at")}}
+    signals = []
+    for a in v2["activity"]:
+        v = via(a["path"]) if a["person"] == p["id"] else None
+        if v:
+            signals.append({"table": a["path"][0]["table"], **v, "time": a["time"], "label": a["label"]})
+    return {"principal": principal, "erasure": dict(p["erasure"]), "linked": linked, "sessions": sessions,
+            "activity_signals": signals}
+
+
+class _Data(_File):
+    """A _File over data already in memory (a converted version 1 map), with the same error messages."""
+
+    def __init__(self, label: str, data: dict):
+        self.path, self.label, self.data = None, label, data
+
+
+def _entity_map(f: _File, singular: str = "") -> dict:
+    """Version 2 form (people, links, ...) plus the version 1 keys of the first person (_legacy_view).
+    'source_version' says which version the file was."""
+    if f.data.get("config_version") == 1:
+        v2 = _entity_map_v2(_Data(f.label, v1_to_v2(_entity_map_v1(f), singular)))
+    else:
+        v2 = _entity_map_v2(f)
+    return {**v2, **_legacy_view(v2), "source_version": f.data.get("config_version")}
 
 
 def _log_mapping(f: _File) -> dict:
@@ -212,7 +441,7 @@ def load_client(directory: Path | str | None = None) -> dict:
     if not root.is_dir():
         raise ConfigError(f"client folder not found: {root} (set NIGRANI_CLIENT_DIR in dashboard/.env)")
     client = _client(_File(root / "client.json"))
-    entity_map = _entity_map(_File(root / "entity-map.json"))
+    entity_map = _entity_map(_File(root / "entity-map.json", versions=ENTITY_VERSIONS), client["principal_label"]["singular"])
     log_mapping = _log_mapping(_File(root / "log-mapping.json", required=False))
     return {"dir": str(root), "client": client, "entity_map": entity_map, "log_mapping": log_mapping}
 
@@ -224,8 +453,10 @@ def setup_placeholder() -> dict:
             "client": {"config_version": VERSION, "client_id": "setup", "name": "", "industry": "", "template": "ecommerce",
                        "description": "", "principal_label": {"singular": "Customer", "plural": "Customers"},
                        "database": {"kind": "supabase", "env_prefix": "SHOP_"}, "logs": {"source": "guardrail_tables"}},
-            "entity_map": {"config_version": VERSION, "principal": {"table": "", "id": "id"}, "erasure": {}, "linked": [],
-                           "sessions": None, "activity_signals": []},
+            "entity_map": {"config_version": 2, "source_version": 2, "people": [], "links": [], "session_tables": [],
+                           "activity": [], "personal_data": [],
+                           "principal": {"table": "", "id": "id"}, "erasure": {}, "linked": [], "sessions": None,
+                           "activity_signals": []},
             "log_mapping": {"config_version": VERSION, "fields": {}, "defaults": {}, "level_map": {}}}
 
 

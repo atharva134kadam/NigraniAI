@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "computed_at": "2026-12-06T10:00:00Z",
+  "trigger": "activate",
+  "sources": [
+    { "id": "database", "state": "connected", "text": "Reading 11 tables, read-only" },
+    { "id": "app_logs", "state": "off", "text": "No app logs connected yet" },
+    { "id": "db_logs", "state": "connected", "text": "Supabase API and sign-in logs, last line 1 minute ago" },
+    { "id": "db_activity", "state": "off", "text": "pgAudit is not switched on" }
+  ],
+  "pages": [
+    { "id": "dashboard", "state": "full", "missing": [], "off": [] },
+    { "id": "telemetry", "state": "limited", "missing": [],
+      "off": [ { "part": "app_events", "text": "Business events (bookings, list views) need app logs", "fix_step": "logs" } ] },
+    { "id": "consent", "state": "unavailable",
+      "missing": [ { "need": "consent_mapping", "text": "The database has no column recording when a customer agreed to the privacy notice", "fix_step": "consent" } ],
+      "off": [] },
+    { "id": "datamap", "state": "limited", "missing": [],
+      "off": [ { "part": "who_reads", "text": "Who reads each table needs database activity logs", "fix_step": "logs" } ] },
+    { "id": "retention", "state": "limited", "missing": [],
+      "off": [ { "part": "erasure_tracking", "text": "Erasure requests aren't recorded in the database", "fix_step": "consent" } ] },
+    { "id": "breach", "state": "limited", "missing": [],
+      "off": [ { "part": "detectors", "text": "4 of 7 detectors are off: see the detector list", "fix_step": "pages" } ] },
+    { "id": "anomaly", "state": "full", "missing": [], "off": [] },
+    { "id": "ai", "state": "full", "missing": [], "off": [] },
+    { "id": "iam", "state": "full", "missing": [], "off": [] },
+    { "id": "usage", "state": "full", "missing": [], "off": [] },
+    { "id": "readiness", "state": "full", "missing": [], "off": [] },
+    { "id": "evidence", "state": "full", "missing": [], "off": [] },
+    { "id": "account", "state": "full", "missing": [], "off": [] }
+  ],
+  "detectors": [
+    { "id": "D1", "on": true, "missing": [] },
+    { "id": "D2", "on": true, "missing": [] },
+    { "id": "D3", "on": false, "missing": [ { "need": "app_logs", "text": "Needs app logs", "fix_step": "logs" } ] },
+    { "id": "D4", "on": false, "missing": [ { "need": "db_activity", "text": "Needs database activity logs (pgAudit)", "fix_step": "logs" } ] },
+    { "id": "D5", "on": false, "missing": [ { "need": "event_mapping", "text": "No event is mapped to \"staff opened a full list of customers\"", "fix_step": "pages" } ] },
+    { "id": "D6", "on": true, "missing": [] },
+    { "id": "D7", "on": false, "missing": [ { "need": "app_logs", "text": "Needs app logs (erasure job events)", "fix_step": "logs" } ] },
+    { "id": "ML", "on": true, "missing": [] }
+  ]
+}

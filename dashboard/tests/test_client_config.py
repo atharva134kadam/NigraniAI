@@ -134,5 +134,72 @@ class ShopSmartFolder(unittest.TestCase):
         self.assertIn("@timestamp", cfg["log_mapping"]["fields"])
 
 
+REPO = DASHBOARD.parent
+HOTEL = json.loads((REPO / "docs/contracts/examples/entity-map.hotel.json").read_text(encoding="utf-8"))
+
+
+class EntityMapV2(ClientConfig):
+    """Contract C6: entity map version 2, and version 1 files converted on load."""
+
+    def test_v1_files_keep_their_old_view(self):
+        for name in ("shopsmart", "clinic"):
+            root = REPO / "clients" / name
+            if not root.is_dir():
+                self.skipTest(f"{root} not found")
+            em = cc.load_client(root)["entity_map"]
+            old = cc._entity_map_v1(cc._File(root / "entity-map.json"))
+            for k in ("principal", "erasure", "linked", "sessions", "activity_signals"):
+                self.assertEqual(em[k], old[k], f"{name}: {k} changed")
+            self.assertEqual((em["config_version"], em["source_version"]), (2, 1))
+            self.assertEqual(len(em["links"]), len(old["linked"]))
+
+    def test_v1_conversion(self):
+        self.write()
+        em = cc.load_client(self.dir)["entity_map"]
+        self.assertEqual(em["people"][0]["id"], "patient", "id from the client's word for its people")
+        self.assertEqual(em["links"][0]["path"], [{"table": "appointments", "column": "patient_id",
+                                                   "to_table": "patients", "to_column": "id"}])
+        self.assertEqual({(c["column"], c["category"]) for c in em["personal_data"]},
+                         {("full_name", "name"), ("email", "contact"), ("mobile", "contact")})
+
+    def test_hotel_example(self):
+        self.write(entity=HOTEL)
+        em = cc.load_client(self.dir)["entity_map"]
+        self.assertEqual([p["id"] for p in em["people"]], ["customer", "guest"])
+        guests = next(x for x in em["links"] if x["label"] == "Guests on their bookings")
+        self.assertEqual([h["table"] for h in guests["path"]], ["booking_guests", "bookings"])
+        self.assertEqual(em["principal"]["table"], "profiles", "old view: the first person")
+        self.assertEqual([x["label"] for x in em["linked"]], ["Bookings", "Payments", "Reviews"],
+                         "old view: one-hop links only")
+        self.assertIn(("id_number", "government_id"), {(c["column"], c["category"]) for c in em["personal_data"]})
+
+    def bad(self, change, *expect):
+        e = copy.deepcopy(HOTEL)
+        change(e)
+        return self.refused("entity-map.json", *expect, entity=e)
+
+    def test_paths_must_chain_and_end_at_the_person(self):
+        self.bad(lambda e: e["links"][3]["path"][1].update(table="payments"), "links[3].path[1].table", "'bookings'")
+        self.bad(lambda e: e["links"][0]["path"][0].update(to="rooms.id"), "last hop must end at the person", "profiles.id")
+        self.bad(lambda e: e["links"][0]["path"][0].update(to="profiles"), "links[0].path[0].to", "table.column")
+        self.bad(lambda e: e["links"][0].update(path=[e["links"][0]["path"][0]] * 5), "at most 4")
+        self.bad(lambda e: e["links"][0].update(path=[]), "links[0].path")
+
+    def test_people_and_references(self):
+        self.bad(lambda e: e["links"][0].update(person="staff"), "links[0].person", "'staff'")
+        self.bad(lambda e: e["people"][1].update(id="customer"), "people[1].id", "used twice")
+        self.bad(lambda e: e.update(people=[]), "people")
+        self.bad(lambda e: e["people"][0]["columns"].update(age="age"), "columns.age", "not a known column role")
+        self.bad(lambda e: e.update(linked=[]), "linked", "not a known key")
+
+    def test_categories_and_holds(self):
+        self.bad(lambda e: e["personal_data"][0].update(category="secret"), "personal_data[0].category", "government_id")
+        self.bad(lambda e: e["personal_data"].append(dict(e["personal_data"][0])), "listed twice")
+        self.bad(lambda e: e["links"][0].pop("hold"), "links[0].hold", "is required")
+
+    def test_version_3_refused(self):
+        self.refused("entity-map.json", "config_version must be 1 or 2", entity=dict(HOTEL, config_version=3))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
