@@ -106,7 +106,8 @@ SUPABASE_SERVICE_KEY=<service role key>
 GUARDRAIL_ANON_KEY=<anon key>
 SUPABASE_DB_SCHEMA=guardrail
 
-# ShopSmart shop database (read-only)
+# ShopSmart shop database (read-only). For PostgreSQL or MySQL instead: SHOP_DB_KIND=postgres (or mysql)
+# and SHOP_DB_URL=<read-only connection URL>
 SHOP_SUPABASE_URL=https://<shop-ref>.supabase.co
 SHOP_SUPABASE_SERVICE_KEY=<service role key>
 
@@ -1036,7 +1037,9 @@ checks the folder rules; `tests/test_templates.py` checks every template and tha
 | `SUPABASE_SERVICE_KEY` | yes | Auth admin API: creating, deactivating and deleting staff accounts |
 | `SUPABASE_DB_SCHEMA` | yes | `guardrail` |
 | `SUPABASE_DB_PASSWORD` | no | unused (left blank) |
-| `SHOP_SUPABASE_URL`, `SHOP_SUPABASE_SERVICE_KEY` | yes | the client's shop database, read-only |
+| `<prefix>DB_KIND` | no (`supabase`) | the client's database: `supabase`, `postgres` or `mysql`. `<prefix>` is `database.env_prefix` in `client.json` (`SHOP_` for ShopSmart) |
+| `<prefix>SUPABASE_URL`, `<prefix>SUPABASE_SERVICE_KEY` | for Supabase | the client's database, read-only |
+| `<prefix>DB_URL` | for PostgreSQL / MySQL | a read-only login: `postgresql://user:password@host:5432/db` or `mysql://…`. Every page reads through `connectors/` |
 | `LOG_STORE` | no (`supabase`) | where application logs are read from: `supabase` or `clickhouse` (see §11) |
 | `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | with `LOG_STORE=clickhouse` | the ClickHouse filled by `log-service/` (default `http://localhost:8123`, `nigrani`) |
 | `CENTRAL_URL`, `CENTRAL_ANON_KEY`, `CENTRAL_CLIENT_KEY` | optional central reporting | where this copy sends its health summary, and its key |
