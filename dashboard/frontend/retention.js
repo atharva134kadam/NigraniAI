@@ -15,6 +15,8 @@ const Retention = (() => {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // Use global Term function from app.js for dynamic entity labels
+  const term = (form, opts = {}) => (window.Term ? window.Term(form, opts) : (form === "singular" ? "Customer" : "Customers"));
   const fmt = (o) => new Intl.DateTimeFormat("en-IN", { timeZone: IST, ...o });
   const F_DT = fmt({ day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
   const F_D = fmt({ day: "numeric", month: "short", year: "numeric" });
@@ -194,7 +196,7 @@ const Retention = (() => {
       default: return esc(r.name);
     }
   }
-  const where = (r) => (r.source === "guardrail" ? `NigraniAI · ${r.table}` : r.table ? `Shop · ${r.table}` : "Shop · customers");
+  const where = (r) => (r.source === "guardrail" ? `NigraniAI · ${r.table}` : r.table ? `Shop · ${r.table}` : `Shop · ${term("plural", {lower: true})}`);
 
   /* ---------- render shell ---------- */
   const pill = ([cls, label]) => `<span class="rt-pill ${cls}">${esc(label)}</span>`;
@@ -589,7 +591,7 @@ const Retention = (() => {
       const type = b.dataset.newRule, pfx = { erasure: "E", age: "A", legal_minimum: "L", inactivity: "I" }[type];
       let n = 1; while (P().rules.some((r) => r.id === `${pfx}${n}`)) n++;
       const tbl = Object.keys(S.schema).find((t) => dateColumns("shop", t).length) || "";
-      S.newRule = { id: `${pfx}${n}`, type, enabled: true, name: type === "erasure" ? "Erase customer data after an erasure request" : type === "inactivity" ? "Inactive customer accounts" : "New data", source: "shop", table: type === "erasure" || type === "inactivity" ? undefined : tbl,
+      S.newRule = { id: `${pfx}${n}`, type, enabled: true, name: type === "erasure" ? `Erase ${term("singular", {lower: true})} data after an erasure request` : type === "inactivity" ? `Inactive ${term("plural", {lower: true})} accounts` : "New data", source: "shop", table: type === "erasure" || type === "inactivity" ? undefined : tbl,
         clock_column: dateColumns("shop", tbl)[0], keep: type === "erasure" ? { n: 30, unit: "days" } : type === "inactivity" ? { n: 3, unit: "years" } : { n: 1, unit: "years" },
         action: "delete", steps: type === "erasure" ? Object.keys(STEPS) : undefined, notice_hours: type === "inactivity" ? 48 : undefined, ref: "", basis: "" };
       S.picking = false; S.editRule = null; render();

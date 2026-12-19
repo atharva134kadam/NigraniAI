@@ -14,10 +14,11 @@
   try { const t = localStorage.getItem("theme"); document.documentElement.dataset.theme = t === "dark" || t === "cyber" ? t : "light"; }
   catch { document.documentElement.dataset.theme = "light"; }
 </script>
-<link rel="stylesheet" href="style.css?v=88">
+<link rel="stylesheet" href="style.css?v=89">
 <script src="config.js?v=17"></script>
 </head>
 <body>
+<a href="#main" class="skip-link">Skip to main content</a>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.4 7.5 9.5 4.4-1.1 7.5-4.9 7.5-9.5V6L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -130,7 +131,7 @@
     </div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main">
     <header class="top">
       <h2 id="viewTitle">Dashboard</h2>
       <div class="top-r">
@@ -457,12 +458,12 @@
 </div>
 
 <script src="telemetry.js?v=18"></script>
-<script src="consent.js?v=45"></script>
-<script src="retention.js?v=16"></script>
-<script src="breach.js?v=18"></script>
+<script src="consent.js?v=46"></script>
+<script src="retention.js?v=17"></script>
+<script src="breach.js?v=19"></script>
 <script src="dashboard.js?v=18"></script>
 <script src="ai.js?v=14"></script>
-<script src="account.js?v=14"></script>
+<script src="account.js?v=15"></script>
 <script src="iam.js?v=5"></script>
 <script src="usage.js?v=8"></script>
 <script src="readiness.js?v=12"></script>
@@ -472,6 +473,6 @@
 <script src="billing.js?v=4"></script>
 <script src="setup.js?v=8"></script>
 <script src="pageplan.js?v=1"></script>
-<script src="app.js?v=72"></script>
+<script src="app.js?v=73"></script>
 </body>
 </html>

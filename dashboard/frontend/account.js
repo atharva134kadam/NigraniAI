@@ -102,7 +102,10 @@ const Account = (() => {
     S.menuOpen = open ?? !S.menuOpen;
     $("acctMenu").hidden = !S.menuOpen;
     $("acctBtn").setAttribute("aria-expanded", S.menuOpen);
-    if (S.menuOpen) $("acctMenu").querySelector("button:not([hidden])")?.focus();
+    if (S.menuOpen) {
+      renderMenu(); // Ensure theme selection is up-to-date when menu opens
+      $("acctMenu").querySelector("button:not([hidden])")?.focus();
+    }
   }
 
   /* ---------- Account page ---------- */
@@ -193,7 +196,7 @@ const Account = (() => {
       <div class="ac-cards">
         ${card("Consent service", ok(true, "Running"), [["Up for", esc(up(y.service.uptime_s))], ["Port", esc(y.service.port)], ["Allowed origins", esc(y.service.allowed_origins.join(", "))]])}
         ${card("NigraniAI (logs + sign-in)", ok(true), [["Project", `<code>${esc(y.guardrail.url.replace(/^https:\/\//, ""))}</code>`], ["Schema", esc(y.guardrail.schema)], ["User management", y.guardrail.user_admin ? "Enabled" : "Service key missing"]])}
-        ${card(`${CLIENT?.name || "ShopSmart"} database`, ok(y.shop.configured, "Connected (read-only)"), [["Project", `<code>${esc((y.shop.url || "").replace(/^https:\/\//, ""))}</code>`], ["Tables seen", esc(y.shop.tables ?? "–")], ["Access", "GET only, personal columns stripped"]])}
+        ${card(`${CLIENT?.name || y.client?.name || "Client"} database`, ok(y.shop.configured, "Connected (read-only)"), [["Project", `<code>${esc((y.shop.url || "").replace(/^https:\/\//, ""))}</code>`], ["Tables seen", esc(y.shop.tables ?? "–")], ["Access", "GET only, personal columns stripped"]])}
         ${card("AI assistant", ok(y.ai.configured), [["Provider", esc(y.ai.provider)], ["Model", esc(y.ai.model || "–")], ["Context budget", `${esc(y.ai.context_chars.toLocaleString("en-IN"))} chars`]])}
       </div>
       <div class="ac-matrixwrap"><table class="ac-matrix left"><thead><tr><th>Versioned store</th><th>Version</th><th>Last saved</th><th>By</th></tr></thead>

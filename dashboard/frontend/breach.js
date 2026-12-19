@@ -16,6 +16,8 @@ const Breach = (() => {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // Use global Term function from app.js for dynamic entity labels
+  const term = (form, opts = {}) => (window.Term ? window.Term(form, opts) : (form === "singular" ? "Customer" : "Customers"));
   const fmt = (o) => new Intl.DateTimeFormat("en-IN", { timeZone: IST, ...o });
   const F_DT = fmt({ day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
   const F_SHORT = fmt({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
@@ -389,7 +391,7 @@ const Breach = (() => {
         <button class="btn ghost" data-act="csv-register" ${all.length ? "" : "disabled"}>Export register (CSV)</button>
       </div>
       ${shown.length ? `<div class="cp-tablewrap"><table class="cp-ctable">
-        <thead><tr><th>Incident</th><th>Status</th><th>Severity</th><th>Became aware (IST)</th><th>Next deadline</th><th>Obligations</th><th class="num">Customers</th></tr></thead>
+        <thead><tr><th>Incident</th><th>Status</th><th>Severity</th><th>Became aware (IST)</th><th>Next deadline</th><th>Obligations</th><th class="num">${esc(term("plural"))}</th></tr></thead>
         <tbody>${shown.map((i) => { const n = nextDeadline(i); return `<tr data-inc="${esc(i.id)}" tabindex="0">
           <td><b>${esc(i.id)}</b><div class="br-ttl">${esc(i.title)}</div></td><td>${statusPill(i.status)}</td><td>${sev(i.severity)}</td><td>${esc(ist(i.aware_at))}</td>
           <td>${n ? `<span class="br-due ${n.state}">${esc(clockText(n))}</span><div class="br-ttl">${esc(n.label)}</div>` : `<span class="muted">${OPEN(i) ? "All done" : "–"}</span>`}</td>
@@ -434,13 +436,13 @@ const Breach = (() => {
           ${dt("aware_at", "Became aware (IST)", "the clocks start here")}
           ${dt("occurred_from", "Breach started (IST)")}
           ${dt("occurred_to", "Breach ended (IST)", "empty if ongoing")}
-          <label class="field br-f"><span>Customers affected <small>best estimate</small></span><input type="number" min="0" name="principals_affected" value="${esc(v.principals_affected ?? "")}"></label>
+          <label class="field br-f"><span>${esc(term("plural"))} affected <small>best estimate</small></span><input type="number" min="0" name="principals_affected" value="${esc(v.principals_affected ?? "")}"></label>
           <fieldset class="br-checks wide"><legend>Type of breach</legend>${Object.entries(CATS).map(([k, c]) => `<label title="${esc(c.desc)}"><input type="checkbox" name="categories" value="${k}" ${v.categories.includes(k) ? "checked" : ""}> ${esc(c.label)} <small>${esc(c.desc)}</small></label>`).join("")}</fieldset>
           <fieldset class="br-checks wide"><legend>Personal data involved</legend>${Object.entries(DATA_CATS).map(([k, l]) => `<label><input type="checkbox" name="data_categories" value="${k}" ${v.data_categories.includes(k) ? "checked" : ""}> ${esc(l)}</label>`).join("")}</fieldset>
           <label class="field br-f wide"><span>Systems affected <small>comma separated</small></span><input type="text" name="services" value="${esc(v.services.join(", "))}"></label>
           <label class="field br-f wide"><span>Location <small>where it happened: system, region, vendor</small></span><input type="text" name="location" value="${esc(v.location)}" maxlength="500"></label>
           ${txt("description", "Nature and extent", 3, "what happened and how much data")}
-          ${txt("impact", "Likely impact on customers", 2)}
+          ${txt("impact", `Likely impact on ${term("plural", {lower: true})}`, 2)}
         </div>
         <div class="cp-list-head flat br-gap"><h3>Investigation and response</h3><span class="br-ref">Rule 7(2)(b)(ii)–(v) and 7(1)(c)–(d)</span></div>
         <div class="br-grid">
@@ -448,8 +450,8 @@ const Breach = (() => {
           ${txt("mitigation", "Measures taken or proposed to reduce the risk", 2)}
           ${txt("remedial", "Remedial measures to prevent it happening again", 2)}
           ${txt("person_findings", "Findings about who caused it", 2)}
-          ${txt("safety_advice", "What customers can do to protect themselves", 2, "shown in the customer notice")}
-          ${txt("principal_note", "How customers were notified", 1, "e.g. email to registered address and in-app message")}
+          ${txt("safety_advice", `What ${term("plural", {lower: true})} can do to protect themselves`, 2, `shown in the ${term("singular", {lower: true})} notice`)}
+          ${txt("principal_note", `How ${term("plural", {lower: true})} were notified`, 1, `e.g. email to registered address and in-app message`)}
           ${i.status === "closed" || i.status === "not_breach" || v.status === "closed" ? txt("closure_note", i.status === "not_breach" ? "Why this is not a personal data breach" : "Closure note and lessons learned", 2) : ""}
         </div>
         <div class="br-formfoot"><span class="muted" data-dirty-note>${S.dirty?.id === i.id ? "Unsaved changes" : `Last saved ${esc(ist(i.updated_at))}`}</span>
@@ -470,7 +472,7 @@ const Breach = (() => {
       <div class="br-obltop"><div><b>${esc(x.label)}</b><span>${esc(x.law)}</span></div><span class="br-due ${x.state}">${esc(clockText(x))}</span></div>
       ${x.state === "na" ? `<p class="muted">${x.applicable ? "Not required: assessed as not a breach." : "Switch on “Cyber incident” if this was an attack or intrusion. CERT-In then requires a report within 6 hours."}</p>`
       : `<span class="br-bar"><i style="width:${(x.doneAt ? 100 : Math.min(100, Math.max(0, ((x.total - x.left) / x.total) * 100))).toFixed(1)}%"></i></span>
-        <p class="br-oblmeta">${x.doneAt ? `Sent ${esc(ist(x.doneAt))} by ${esc(d.by || "")}${d.ref ? ` · ref ${esc(d.ref)}` : ""}${d.count != null ? ` · ${plural(d.count, "customer")} notified` : ""}${d.note ? ` · ${esc(d.note)}` : ""}` : `Due ${esc(ist(x.due))} · to ${esc(x.who)}`}</p>
+        <p class="br-oblmeta">${x.doneAt ? `Sent ${esc(ist(x.doneAt))} by ${esc(d.by || "")}${d.ref ? ` · ref ${esc(d.ref)}` : ""}${d.count != null ? ` · ${plural(d.count, term("singular"), term("plural"))} notified` : ""}${d.note ? ` · ${esc(d.note)}` : ""}` : `Due ${esc(ist(x.due))} · to ${esc(x.who)}`}</p>
         ${editing ? `<form class="br-oblform" data-obl-form="${x.key}">
             <label class="field"><span>Sent at (IST)</span><input type="datetime-local" name="done_at" value="${esc(toLocalInput(d.done_at || new Date().toISOString()))}" required></label>
             <label class="field"><span>Reference / acknowledgement no.</span><input type="text" name="ref" value="${esc(d.ref || "")}" maxlength="120"></label>
@@ -784,10 +786,10 @@ Date: ${today} (IST)`;
         <aside class="cp-rside-col">
           <div class="panel cp-scard"><h3>Response clocks</h3>
             <p class="rt-help">Hours from becoming aware. The law fixes 72 h for the Board's detailed report and 6 h for CERT-In; “without delay” targets are yours to set.</p>
-            ${[["cert_in_hours", "CERT-In report"], ["board_initial_hours", "Initial intimation to the Board"], ["principals_hours", "Notice to customers"], ["board_report_hours", "Detailed report to the Board"], ["warn_hours", "Warn when this close"]].map(([k, l]) => `<label class="br-kvin" ${bl.clocks_max?.[k] ? `title="${esc(bl.clocks_max[k].why)}"` : ""}><span>${esc(l)}${bl.clocks_max?.[k] ? ` <small class="dpdp-max"><svg class="i"><use href="#i-lock"/></svg>max ${bl.clocks_max[k].max} h</small>` : ""}</span><span><input type="number" min="1" max="${bl.clocks_max?.[k]?.max || (k === "warn_hours" ? c.board_report_hours : 720)}" value="${esc(c[k])}" data-clock="${k}"> h</span></label>`).join("")}
+            ${[["cert_in_hours", "CERT-In report"], ["board_initial_hours", "Initial intimation to the Board"], ["principals_hours", `Notice to ${term("plural")}`], ["board_report_hours", "Detailed report to the Board"], ["warn_hours", "Warn when this close"]].map(([k, l]) => `<label class="br-kvin" ${bl.clocks_max?.[k] ? `title="${esc(bl.clocks_max[k].why)}"` : ""}><span>${esc(l)}${bl.clocks_max?.[k] ? ` <small class="dpdp-max"><svg class="i"><use href="#i-lock"/></svg>max ${bl.clocks_max[k].max} h</small>` : ""}</span><span><input type="number" min="1" max="${bl.clocks_max?.[k]?.max || (k === "warn_hours" ? c.board_report_hours : 720)}" value="${esc(c[k])}" data-clock="${k}"> h</span></label>`).join("")}
           </div>
           <div class="panel cp-scard"><h3>Contact for notices</h3>
-            <p class="rt-help">Named in every customer notice (Rule 7(1)(e)) and Board intimation.</p>
+            <p class="rt-help">Named in every ${term("singular", {lower: true})} notice (Rule 7(1)(e)) and Board intimation.</p>
             <label class="field"><span>Organisation</span><input type="text" value="${esc(pol.organisation || "")}" data-org maxlength="120"></label>
             ${[["name", "Name", "text"], ["role", "Role", "text"], ["email", "Email", "email"], ["phone", "Phone", "tel"]].map(([k, l, t]) => `<label class="field"><span>${l}</span><input type="${t}" value="${esc(ct[k] || "")}" data-contact="${k}" maxlength="120"></label>`).join("")}
           </div>
@@ -978,7 +980,7 @@ Date: ${today} (IST)`;
   }
   function registerCsv() {
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = ["Incident", "Title", "Status", "Severity", "Type", "Became aware (IST)", "Started (IST)", "Ended (IST)", "Customers affected", "Systems", ...Object.values(OBL).map((o) => `${o.label} (IST)`), "Owner", "Source"];
+    const head = ["Incident", "Title", "Status", "Severity", "Type", "Became aware (IST)", "Started (IST)", "Ended (IST)", `${term("plural")} affected`, "Systems", ...Object.values(OBL).map((o) => `${o.label} (IST)`), "Owner", "Source"];
     const rows = S.incidents.map((i) => [i.id, i.title, STATUS[i.status][1], i.severity, i.categories.join(" "), ist(i.aware_at), ist(i.occurred_from), ist(i.occurred_to), i.principals_affected ?? "", i.services.join(" "),
       ...Object.keys(OBL).map((k) => (i.obligations?.[k]?.done_at ? ist(i.obligations[k].done_at) : "")), i.owner, i.source].map(q).join(","));
     download("breach-register.csv", [head.map(q).join(","), ...rows].join("\n"), "text/csv");
