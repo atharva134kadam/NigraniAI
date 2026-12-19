@@ -248,6 +248,8 @@ const Breach = (() => {
           ${modelRow()}
           ${dets.map((d) => {
             const r = S.scan.results[d.id], n = r?.signals.length || 0, nNew = (r?.signals || []).filter((s) => !S.scan.triage[s.id]).length;
+            const cant = d.enabled && PagePlan.why(d.id);   // switched on, but the page plan says it lacks what it needs
+            if (cant) return `<div class="br-detrow off"><span class="br-cat ${esc(d.category)}" title="${esc(CATS[d.category]?.label)}"></span><span class="cp-row-main"><b>${esc(d.name)}</b><span>Can't run: ${esc(cant)}</span></span><span class="br-detn"></span></div>`;
             return `<div class="br-detrow${d.enabled ? "" : " off"}"><span class="br-cat ${esc(d.category)}" title="${esc(CATS[d.category]?.label)}"></span><span class="cp-row-main"><b>${esc(d.name)}</b><span>${d.enabled ? r?.error ? `<span class="cp-red">${esc(r.error)}</span>` : `${plural(r?.scanned || 0, "line")} checked` : "Off"}</span></span>
               <span class="br-detn ${nNew ? "warn" : n ? "" : "ok"}">${d.enabled ? (n ? `${num(n)} signal${n === 1 ? "" : "s"}${nNew ? ` · ${num(nNew)} new` : ""}` : "Quiet") : ""}</span></div>`;
           }).join("")}
@@ -257,7 +259,8 @@ const Breach = (() => {
   }
   function modelRow() {
     const a = AN(), r = S.scan.results[ML], n = r?.signals.length || 0, nNew = (r?.signals || []).filter((s) => !S.scan.triage[s.id]).length;
-    const sub = !a.enabled ? "Off" : r?.error ? `<span class="cp-red">${esc(r.error)}</span>` : r?.status === "training" ? "Learning from the logs…" : `Learns normal per service · ${esc(SENS[a.sensitivity][0])} sensitivity`;
+    const cant = a.enabled && PagePlan.why(ML);
+    const sub = !a.enabled ? "Off" : cant ? `Can't run: ${esc(cant)}` : r?.error ? `<span class="cp-red">${esc(r.error)}</span>` : r?.status === "training" ? "Learning from the logs…" : `Learns normal per service · ${esc(SENS[a.sensitivity][0])} sensitivity`;
     return `<button class="br-detrow br-mlrow${a.enabled ? "" : " off"}" data-goto="model"><span class="br-mlico" aria-hidden="true">ML</span><span class="cp-row-main"><b>Unusual activity (ML model)</b><span>${sub}</span></span>
       <span class="br-detn ${nNew ? "warn" : n ? "" : "ok"}">${a.enabled && r?.status !== "training" ? (n ? `${num(n)} anomal${n === 1 ? "y" : "ies"}${nNew ? ` · ${num(nNew)} new` : ""}` : "Quiet") : ""}</span></button>`;
   }
@@ -763,8 +766,8 @@ Date: ${today} (IST)`;
         ${list.map(({ d, i }) => { const r = S.scan.results[d.id], lock = locks[d.id]; return `<div class="cp-rule${d.enabled ? "" : " off"}${lock ? " locked" : ""}${S.editDet === d.id ? " editing" : ""}">
           <div class="cp-rrow">
             ${lock ? `<span class="cp-switch-lock" title="Part of the DPDP baseline: always on"><svg class="i"><use href="#i-lock"/></svg></span>` : `<button class="cp-switch" role="switch" aria-checked="${d.enabled}" aria-label="Detector ${esc(d.id)} ${d.enabled ? "on" : "off"}" data-toggle-det="${i}"><i></i></button>`}
-            <div class="cp-rtext"><p><b>${esc(d.name)}</b></p><p class="br-sent">${sentence(d)}</p><span>${esc(d.id)} · ${esc(d.ref || "")}${d.auto_open ? ` · <b class="br-auto">Opens an incident automatically</b>` : ""}${lock ? ` ${Baseline.tag(lock.ref)}` : ""}</span></div>
-            <div class="cp-rside">${sev(d.severity)}<span class="cp-rcount ${!d.enabled ? "off" : r?.signals.length ? "bad" : "ok"}">${!d.enabled ? "Off" : S.draft ? "" : r ? (r.signals.length ? plural(r.signals.length, "signal") : "Quiet") : ""}</span><button class="btn ghost" data-edit-det="${esc(d.id)}" ${S.editDet === d.id ? "disabled" : ""}>Edit</button></div>
+            <div class="cp-rtext"><p><b>${esc(d.name)}</b></p><p class="br-sent">${sentence(d)}</p>${d.enabled && PagePlan.why(d.id) ? `<p class="br-cant">Can't run: ${esc(PagePlan.why(d.id))}</p>` : ""}<span>${esc(d.id)} · ${esc(d.ref || "")}${d.auto_open ? ` · <b class="br-auto">Opens an incident automatically</b>` : ""}${lock ? ` ${Baseline.tag(lock.ref)}` : ""}</span></div>
+            <div class="cp-rside">${sev(d.severity)}<span class="cp-rcount ${!d.enabled || PagePlan.why(d.id) ? "off" : r?.signals.length ? "bad" : "ok"}" ${d.enabled && PagePlan.why(d.id) ? `title="${esc(PagePlan.why(d.id))}"` : ""}>${!d.enabled ? "Off" : PagePlan.why(d.id) ? "Can't run" : S.draft ? "" : r ? (r.signals.length ? plural(r.signals.length, "signal") : "Quiet") : ""}</span><button class="btn ghost" data-edit-det="${esc(d.id)}" ${S.editDet === d.id ? "disabled" : ""}>Edit</button></div>
           </div>
           ${S.editDet === d.id ? detForm(d, false) : ""}
         </div>`; }).join("")}</div>`;

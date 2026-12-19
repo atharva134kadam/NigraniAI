@@ -196,6 +196,7 @@ async function signedIn(s, silent = false) {
   // First run: no client is set up yet, so only the Setup wizard works (the server refuses everything else).
   document.body.classList.toggle("setup-mode", !!CLIENT?.setup_required);
   if (CLIENT?.setup_required) { show("setup", { replace: true }); firstShow = false; return; }
+  await PagePlan.load();   // which pages work for this client (contract C7); every page is full if it can't be read
   const linked = location.hash.slice(1); // a refresh or a bookmarked #view opens that view
   let target = firstShow ? (TITLES[linked] && linked !== "account" ? linked : TITLES[start] ? start : currentView) : currentView;
   if (VIEW_ACTION[target] && ME && !can(VIEW_ACTION[target])) target = firstAllowed();
@@ -239,6 +240,7 @@ function show(view, opts = {}) {
   // instead of leaving the dashboard.
   if (!opts.fromHistory && location.hash !== `#${view}`) history[opts.replace ? "replaceState" : "pushState"]({ view }, "", `#${view}`);
   if (typeof Usage !== "undefined") Usage.banner();
+  if (!CLIENT?.setup_required && !PagePlan.apply(view)) return;   // unavailable: only the page plan's card shows
   if (view === "dashboard") Dashboard.show();
   else if (view === "telemetry") Telemetry.show();
   else if (view === "consent") Consent.show();
@@ -305,7 +307,8 @@ let ticks = 0;
 setInterval(() => {
   if (!$("live").checked || document.hidden || $("appView").hidden) return;
   ticks++;
-  if (currentView === "dashboard") Dashboard.tick(ticks); // charts and module numbers every 10 s
+  if (!PagePlan.usable(currentView)) { /* nothing to refresh on an unavailable page */ }
+  else if (currentView === "dashboard") Dashboard.tick(ticks); // charts and module numbers every 10 s
   else if (currentView === "telemetry") Telemetry.tick();
   else if (currentView === "consent" && ticks % 8 === 0) Consent.tick(); // every 16 s
   else if (currentView === "retention" && ticks % 15 === 0) Retention.tick(); // every 30 s
@@ -315,5 +318,12 @@ setInterval(() => {
   else if (currentView === "datamap" && ticks % 2 === 0) DataMap.tick(); // new database-log rows every 4 s
   if (ticks % 30 === 0 && typeof Account !== "undefined") Account.refreshMe(); // usage banner and permissions every minute
 }, 2000);
+
+// The page plan changes when a log source starts or stops sending, or after Edit setup: re-read it every
+// 5 minutes and redraw the open page only if something changed.
+setInterval(() => {
+  if (!session || $("appView").hidden || CLIENT?.setup_required || document.hidden) return;
+  PagePlan.load(true).then((changed) => changed && show(currentView, { replace: true }));
+}, 5 * 60e3);
 
 restoreSession().then((ok) => { if (!ok) { $("loginView").hidden = false; $("email").focus(); } });

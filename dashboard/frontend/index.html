@@ -14,7 +14,7 @@
   try { const t = localStorage.getItem("theme"); document.documentElement.dataset.theme = t === "dark" || t === "cyber" ? t : "light"; }
   catch { document.documentElement.dataset.theme = "light"; }
 </script>
-<link rel="stylesheet" href="style.css?v=85">
+<link rel="stylesheet" href="style.css?v=86">
 <script src="config.js?v=17"></script>
 </head>
 <body>
@@ -147,14 +147,14 @@
     <!-- DASHBOARD -->
     <section id="view-dashboard" class="view">
       <div class="db-kpis">
-        <button class="panel db-kpi" data-open="breach"><span class="db-k"><svg><use href="#i-breach"/></svg>Breach response</span><b id="dbBreachBig">–</b><small id="dbBreachSub">Checking…</small></button>
-        <button class="panel db-kpi" data-open="consent"><span class="db-k"><svg><use href="#i-consent"/></svg>Consent &amp; purpose</span><b id="dbConsentBig">–</b><small id="dbConsentSub">Checking…</small></button>
-        <button class="panel db-kpi" data-open="retention"><span class="db-k"><svg><use href="#i-retention"/></svg>Retention</span><b id="dbRetBig">–</b><small id="dbRetSub">Checking…</small></button>
-        <button class="panel db-kpi" data-open="telemetry"><span class="db-k"><svg><use href="#i-logs"/></svg>Log telemetry</span><b id="dbLogBig">–</b><small id="dbLogSub">Checking…</small><svg id="dbSpark" class="db-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"></svg></button>
+        <button class="panel db-kpi" data-open="breach" data-pp-page="breach"><span class="db-k"><svg><use href="#i-breach"/></svg>Breach response</span><b id="dbBreachBig">–</b><small id="dbBreachSub">Checking…</small></button>
+        <button class="panel db-kpi" data-open="consent" data-pp-page="consent"><span class="db-k"><svg><use href="#i-consent"/></svg>Consent &amp; purpose</span><b id="dbConsentBig">–</b><small id="dbConsentSub">Checking…</small></button>
+        <button class="panel db-kpi" data-open="retention" data-pp-page="retention"><span class="db-k"><svg><use href="#i-retention"/></svg>Retention</span><b id="dbRetBig">–</b><small id="dbRetSub">Checking…</small></button>
+        <button class="panel db-kpi" data-open="telemetry" data-pp-page="telemetry"><span class="db-k"><svg><use href="#i-logs"/></svg>Log telemetry</span><b id="dbLogBig">–</b><small id="dbLogSub">Checking…</small><svg id="dbSpark" class="db-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"></svg></button>
       </div>
 
       <div class="db-row">
-        <section class="panel db-card db-wide" aria-labelledby="dbActH">
+        <section class="panel db-card db-wide" aria-labelledby="dbActH" data-pp-page="telemetry">
           <div class="db-chead">
             <div><h3 id="dbActH">Log activity</h3><span id="dbLive" class="db-live">Loading…</span> <span id="dbLiveAt" class="tstatus"></span></div>
             <div class="db-range" role="group" aria-label="Time range"><button data-range="24h">24 h</button><button data-range="3d">3 days</button><button data-range="7d">7 days</button></div>
@@ -163,18 +163,18 @@
           <div id="dbTimeline" class="ch"></div>
           <div class="ch-legend"><span><i class="ch-key ch-info"></i>Info</span><span><i class="ch-key ch-warn"></i>Warning</span><span><i class="ch-key ch-err"></i>Error</span><span><i class="ch-key ch-line-key"></i>Personal-data events</span></div>
         </section>
-        <section class="panel db-card" aria-labelledby="dbSvcH">
+        <section class="panel db-card" aria-labelledby="dbSvcH" data-pp-page="telemetry">
           <div class="db-chead"><h3 id="dbSvcH">Logs by service</h3></div>
           <div id="dbSvc"></div>
         </section>
       </div>
 
       <div class="db-quad">
-        <section class="panel db-card" aria-labelledby="dbHttpH"><div class="db-chead"><h3 id="dbHttpH">API responses</h3><button class="link" data-open="telemetry">Logs →</button></div><div id="dbHttp"></div></section>
-        <section class="panel db-card" aria-labelledby="dbConH"><div class="db-chead"><h3 id="dbConH">Consent coverage</h3><button class="link" data-open="consent">Details →</button></div><div id="dbConsent"></div></section>
-        <section class="panel db-card" aria-labelledby="dbSigH"><div class="db-chead"><h3 id="dbSigH">Breach signals by detector</h3><button class="link" data-open="breach">Review →</button></div><div id="dbSignals"></div>
+        <section class="panel db-card" aria-labelledby="dbHttpH" data-pp-page="telemetry"><div class="db-chead"><h3 id="dbHttpH">API responses</h3><button class="link" data-open="telemetry">Logs →</button></div><div id="dbHttp"></div></section>
+        <section class="panel db-card" aria-labelledby="dbConH" data-pp-page="consent"><div class="db-chead"><h3 id="dbConH">Consent coverage</h3><button class="link" data-open="consent">Details →</button></div><div id="dbConsent"></div></section>
+        <section class="panel db-card" aria-labelledby="dbSigH" data-pp-page="breach"><div class="db-chead"><h3 id="dbSigH">Breach signals by detector</h3><button class="link" data-open="breach">Review →</button></div><div id="dbSignals"></div>
           <div class="ch-legend sm"><span><i class="ch-key ch-cat-confidentiality"></i>Confidentiality</span><span><i class="ch-key ch-cat-integrity"></i>Integrity</span><span><i class="ch-key ch-cat-availability"></i>Availability</span><span class="muted">Faded: reviewed</span></div></section>
-        <section class="panel db-card" aria-labelledby="dbRetH"><div class="db-chead"><h3 id="dbRetH">Retention status</h3><button class="link" data-open="retention">Schedule →</button></div><div id="dbRet"></div>
+        <section class="panel db-card" aria-labelledby="dbRetH" data-pp-page="retention"><div class="db-chead"><h3 id="dbRetH">Retention status</h3><button class="link" data-open="retention">Schedule →</button></div><div id="dbRet"></div>
           <div class="ch-legend sm"><span><i class="ch-key ch-err"></i>Past deadline</span><span><i class="ch-key ch-warn"></i>Due soon</span><span><i class="ch-key ch-okdim"></i>On track</span><span><i class="ch-key ch-hold"></i>Legal hold</span></div></section>
       </div>
 
@@ -458,9 +458,9 @@
 
 <script src="telemetry.js?v=18"></script>
 <script src="consent.js?v=45"></script>
-<script src="retention.js?v=15"></script>
-<script src="breach.js?v=17"></script>
-<script src="dashboard.js?v=17"></script>
+<script src="retention.js?v=16"></script>
+<script src="breach.js?v=18"></script>
+<script src="dashboard.js?v=18"></script>
 <script src="ai.js?v=14"></script>
 <script src="account.js?v=14"></script>
 <script src="iam.js?v=5"></script>
@@ -471,6 +471,7 @@
 <script src="datamap.js?v=15"></script>
 <script src="billing.js?v=4"></script>
 <script src="setup.js?v=6"></script>
-<script src="app.js?v=71"></script>
+<script src="pageplan.js?v=1"></script>
+<script src="app.js?v=72"></script>
 </body>
 </html>

@@ -101,4 +101,11 @@ breach rules' top-level `events` map, `{"list_viewed": {"text": "...", "example"
 - **Dashboard:** shows cards only for `full` and `limited` pages.
 - **Breach Response:** lists the detectors that are off, with the reason.
 
+**Built** in `dashboard/frontend/pageplan.js`: it reads the plan after sign-in and every 5 minutes, and `show()`
+calls `PagePlan.apply(view)` before a page loads, so an unavailable page makes no requests. A page marks a part it
+can switch off with `data-pp-part="<part>"`, and `style.css` hides it under `.pp-off-<part>` (Retention:
+`erasure_tracking`, `inactivity`). Dashboard cards carry `data-pp-page="<page>"`. If the plan can't be read,
+every page is treated as `full`. Until the Edit setup page exists, the card and banner name the setup step in
+words rather than linking to it.
+
 The route is live; the example file is still a handy fixture for tests.
