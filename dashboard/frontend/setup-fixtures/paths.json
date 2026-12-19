@@ -1,0 +1,75 @@
+{
+ "person": "patients.id",
+ "paths": [
+  {
+   "table": "appointments",
+   "label": "Appointments",
+   "hops": 1,
+   "personal": true,
+   "path": [
+    {
+     "table": "appointments",
+     "column": "patient_id",
+     "to": "patients.id"
+    }
+   ]
+  },
+  {
+   "table": "invoices",
+   "label": "Invoices",
+   "hops": 1,
+   "personal": true,
+   "path": [
+    {
+     "table": "invoices",
+     "column": "patient_id",
+     "to": "patients.id"
+    }
+   ]
+  },
+  {
+   "table": "lab_results",
+   "label": "Lab results",
+   "hops": 1,
+   "personal": true,
+   "path": [
+    {
+     "table": "lab_results",
+     "column": "patient_id",
+     "to": "patients.id"
+    }
+   ]
+  },
+  {
+   "table": "patient_logins",
+   "label": "Patient logins",
+   "hops": 1,
+   "personal": true,
+   "path": [
+    {
+     "table": "patient_logins",
+     "column": "patient_id",
+     "to": "patients.id"
+    }
+   ]
+  },
+  {
+   "table": "prescriptions",
+   "label": "Prescriptions",
+   "hops": 2,
+   "personal": true,
+   "path": [
+    {
+     "table": "prescriptions",
+     "column": "appointment_id",
+     "to": "appointments.id"
+    },
+    {
+     "table": "appointments",
+     "column": "patient_id",
+     "to": "patients.id"
+    }
+   ]
+  }
+ ]
+}
