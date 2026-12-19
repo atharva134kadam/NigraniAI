@@ -2238,6 +2238,7 @@ td .an-gauge{display:inline-block;width:70px;vertical-align:middle;margin-right:
   .setup-progress{flex-wrap:nowrap}
   .setup-step-title{display:none}
   .setup-step{min-width:56px}
+  .setup-now{display:block}
   .purpose-row,.retention-row{grid-template-columns:1fr;gap:6px}
   .purpose-row > *,.retention-row > *{width:100%}
   .review-summary{grid-template-columns:1fr}
@@ -2423,3 +2424,8 @@ button.setup-step:focus-visible{outline:2px solid var(--primary);outline-offset:
 .pp-fix{margin-left:6px;font-size:inherit}
 @media (max-width:640px){.ver-head .btn{margin-left:0}}
 button.setup-step.active .setup-step-num{background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text)}
+.main:focus{outline:none}
+/* Focus ring on every button style: .btn.ghost and the cyber theme's glow would otherwise hide it */
+.btn:focus-visible,[data-theme] .btn:focus-visible,[data-theme] .btn.primary:focus-visible{box-shadow:var(--focus)}
+.setup-now{display:none;margin:8px 0 0;font-size:13px;color:var(--text-2)}
+.setup-progress{position:relative}

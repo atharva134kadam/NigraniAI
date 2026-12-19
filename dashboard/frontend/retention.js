@@ -196,14 +196,15 @@ const Retention = (() => {
       default: return esc(r.name);
     }
   }
-  const where = (r) => (r.source === "guardrail" ? `NigraniAI · ${r.table}` : r.table ? `Shop · ${r.table}` : `Shop · ${term("plural", {lower: true})}`);
+  const dbName = () => (typeof CLIENT !== "undefined" && CLIENT?.name) || "Database";
+  const where = (r) => (r.source === "guardrail" ? `NigraniAI · ${r.table}` : r.table ? `${dbName()} · ${r.table}` : `${dbName()} · ${term("plural", {lower: true})}`);
 
   /* ---------- render shell ---------- */
   const pill = ([cls, label]) => `<span class="rt-pill ${cls}">${esc(label)}</span>`;
   function render() {
     renderMeta();
     const body = $("rtBody");
-    if (S.error === "offline") { body.innerHTML = `<div class="panel cp-empty"><h3>The consent service isn't running</h3><p>Retention reads shop data through it. Start it from the project folder, then click Check now.</p><pre class="logline">python3 consent_service/server.py</pre></div>`; return; }
+    if (S.error === "offline") { body.innerHTML = `<div class="panel cp-empty"><h3>The consent service isn't running</h3><p>Retention reads your database through it. Start it from the project folder, then click Check now.</p><pre class="logline">python3 consent_service/server.py</pre></div>`; return; }
     if (S.error && !S.policy) { body.innerHTML = `<div class="panel cp-empty"><h3>Could not load retention data</h3><p>${esc(S.error)}</p></div>`; return; }
     if (!S.policy) { body.innerHTML = `<div class="panel cp-empty"><p>Checking retention…</p></div>`; return; }
     document.querySelectorAll("#rtTabs [data-tab]").forEach((b) => { const on = b.dataset.tab === S.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });

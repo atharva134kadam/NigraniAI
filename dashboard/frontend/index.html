@@ -14,7 +14,7 @@
   try { const t = localStorage.getItem("theme"); document.documentElement.dataset.theme = t === "dark" || t === "cyber" ? t : "light"; }
   catch { document.documentElement.dataset.theme = "light"; }
 </script>
-<link rel="stylesheet" href="style.css?v=90">
+<link rel="stylesheet" href="style.css?v=91">
 <script src="config.js?v=17"></script>
 </head>
 <body>
@@ -131,7 +131,7 @@
     </div>
   </aside>
 
-  <main class="main" id="main">
+  <main class="main" id="main" tabindex="-1">
     <header class="top">
       <h2 id="viewTitle">Dashboard</h2>
       <div class="top-r">
@@ -274,7 +274,7 @@
 
     <!-- CONSENT & PURPOSE -->
     <section id="view-consent" class="view" hidden>
-      <header class="panel dm-hero vh-hero"><div class="dm-htext"><div class="dm-erow"><span class="dm-eyebrow">DPDP Act s.5 notice · s.6 consent</span><span class="dm-live vh-live">Live</span></div><h2>Who agreed to what, and whether every use of personal data is covered</h2><p class="muted">Checks each customer’s sign-up consent and notice version against the purposes your services actually use.</p></div></header>
+      <header class="panel dm-hero vh-hero"><div class="dm-htext"><div class="dm-erow"><span class="dm-eyebrow">DPDP Act s.5 notice · s.6 consent</span><span class="dm-live vh-live">Live</span></div><h2>Who agreed to what, and whether every use of personal data is covered</h2><p class="muted">Checks each <span data-term="singular-lower">customer</span>’s sign-up consent and notice version against the purposes your services actually use.</p></div></header>
       <div class="cp-top">
         <div class="cp-head-r">
           <span id="cpMeta" class="tstatus"></span>
@@ -283,7 +283,7 @@
       </div>
       <div id="cpTabs" class="cp-tabs" role="tablist" aria-label="Consent sections">
         <button role="tab" data-tab="overview" class="on" aria-selected="true">Overview</button>
-        <button role="tab" data-tab="customers" aria-selected="false">Customers</button>
+        <button role="tab" data-tab="customers" aria-selected="false"><span data-term="plural">Customers</span></button>
         <button role="tab" data-tab="issues" aria-selected="false">Issues <span id="cpIssueCount" class="cp-count-pill">–</span></button>
         <button role="tab" data-tab="rules" aria-selected="false">Rules</button>
       </div>
@@ -458,21 +458,21 @@
 </div>
 
 <script src="telemetry.js?v=18"></script>
-<script src="consent.js?v=46"></script>
-<script src="retention.js?v=17"></script>
-<script src="breach.js?v=19"></script>
+<script src="consent.js?v=47"></script>
+<script src="retention.js?v=18"></script>
+<script src="breach.js?v=20"></script>
 <script src="dashboard.js?v=18"></script>
 <script src="ai.js?v=14"></script>
-<script src="account.js?v=15"></script>
+<script src="account.js?v=16"></script>
 <script src="iam.js?v=5"></script>
 <script src="usage.js?v=8"></script>
 <script src="readiness.js?v=12"></script>
 <script src="evidence.js?v=3"></script>
 <script src="anomaly.js?v=5"></script>
-<script src="datamap.js?v=15"></script>
+<script src="datamap.js?v=16"></script>
 <script src="billing.js?v=4"></script>
-<script src="setup.js?v=9"></script>
+<script src="setup.js?v=10"></script>
 <script src="pageplan.js?v=2"></script>
-<script src="app.js?v=74"></script>
+<script src="app.js?v=75"></script>
 </body>
 </html>
