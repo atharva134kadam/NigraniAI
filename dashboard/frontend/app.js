@@ -73,9 +73,11 @@ function applyAccess() {
       : v === "usage" ? !canUsage()
       : v === "readiness" ? !(can("readiness:Read") || can("readiness:Run"))
       : v === "evidence" ? !(can("readiness:Read") || can("readiness:VerifyIntegrity") || can("readiness:ExportEvidence"))
-      : v === "setup" ? !(CLIENT?.setup_required && can("setup:Read"))   // first run only; a set-up system has no Setup
+      : v === "setup" ? !(CLIENT?.setup_required ? can("setup:Read") : ME?.root)   // first run: Setup; once set up: Edit setup (root only)
       : !!VIEW_ACTION[v] && !can(VIEW_ACTION[v]);
   });
+  const sb = document.querySelector('#nav [data-view="setup"]');
+  if (sb) { const t = CLIENT && !CLIENT.setup_required ? "Edit setup" : "Setup"; sb.querySelector("span").textContent = t; sb.setAttribute("aria-label", t); }
   // body.deny-<service>-<Action> for every action not allowed; style.css hides the matching controls.
   const cls = [...document.body.classList].filter((c) => !c.startsWith("deny-"));
   document.body.className = cls.join(" ");
@@ -228,11 +230,11 @@ function billingBanner() {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function show(view, opts = {}) {
   if (CLIENT?.setup_required && view !== "setup" && view !== "account") view = "setup";
-  if (view === "setup" && CLIENT && !CLIENT.setup_required) view = "dashboard";
+  if (view === "setup" && CLIENT && !CLIENT.setup_required && !ME?.root) view = "dashboard";   // Edit setup is for the root user
   if (ME && VIEW_ACTION[view] && !can(VIEW_ACTION[view])) view = firstAllowed();
   currentView = view;
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
-  $("viewTitle").textContent = TITLES[view];
+  $("viewTitle").textContent = view === "setup" && CLIENT && !CLIENT.setup_required ? "Edit setup" : TITLES[view];
   Object.keys(TITLES).forEach((v) => ($(`view-${v}`).hidden = v !== view));
   $("tStatus").hidden = view !== "telemetry";
   $("live").closest("label").hidden = view === "account" || view === "ai" || view === "iam" || view === "readiness" || view === "evidence" || view === "setup";
