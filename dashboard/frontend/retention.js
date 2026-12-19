@@ -356,7 +356,7 @@ const Retention = (() => {
       .map(([key, n]) => (KNOWN[key] ? KNOWN[key](n) : `${labels[key] || key.replace(/_/g, " ")}: ${num(n)}`)).join(", ") || "Nothing";
     const iz = S.inactivity, att = iz?.attention || [];
     return `
-      <section class="panel cp-cpanel" aria-labelledby="rtEr">
+      <section class="panel cp-cpanel" aria-labelledby="rtEr" data-pp-part="erasure_tracking">
         <div class="cp-list-head"><div><h3 id="rtEr">Erasure requests</h3><p class="rt-sub">${er ? `Rule ${esc(er.id)}: erase within ${esc(periodText(er.keep))} of the request · ${esc(er.ref || "")}` : "No erasure rule is switched on."}</p></div></div>
         ${reqs.length ? `
           <div class="cp-chips rt-pad">${[["all", "All"], ...Object.entries(ER_STATUS).map(([k, [, l]]) => [k, l])].filter(([k]) => k === "all" || counts[k]).map(([k, l]) => `<button class="cp-chip${S.erFilter === k ? " on" : ""}" data-er-filter="${k}">${esc(l)} · ${num(counts[k])}</button>`).join("")}</div>
@@ -371,7 +371,7 @@ const Retention = (() => {
             <p class="muted">Orders and payments are kept as tax records; reviews and notifications are kept (open items in the data inventory).</p>
           </div>`}
       </section>
-      <section class="panel cp-cpanel rt-gap" aria-labelledby="rtIn">
+      <section class="panel cp-cpanel rt-gap" aria-labelledby="rtIn" data-pp-part="inactivity">
         <div class="cp-list-head"><div><h3 id="rtIn">Inactive accounts</h3><p class="rt-sub">${ina ? `Rule ${esc(ina.id)}: erase after ${esc(periodText(ina.keep))} without a sign-in or order, notifying ${esc(plural(ina.notice_hours || 0, "hour"))} before · ${esc(ina.ref || "")}` : "No inactivity rule is switched on."}</p></div></div>
         ${iz ? `<div class="rt-inactive">
           <div class="cp-stat"><span>${term("plural")} tracked</span><b>${num(iz.customers)}</b></div>

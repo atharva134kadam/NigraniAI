@@ -97,6 +97,7 @@ const Dashboard = (() => {
   function mod(key, action, load) {
     const M = D.mods;
     if (!ME) return Promise.resolve();
+    if (!PagePlan.usable(key)) return Promise.resolve((M[key] = { error: true, unavailable: true }));   // the page plan says it can't work
     if (!can(action)) return Promise.resolve((M[key] = { error: true, noaccess: true }));
     return load().then((v) => (M[key] = v || { error: true }), () => (M[key] = { error: true }));
   }
@@ -266,7 +267,7 @@ const Dashboard = (() => {
     if (!$("dbAttn")) return;
     const { logs: L, breach: B, consent: C, retention: R } = D.mods;
     const big = (id, v, cls = "") => { const el = $(id); el.innerHTML = v; el.className = cls; };
-    const offOf = (x) => (x?.noaccess ? "No access (ask the root user)" : "Consent service not running");
+    const offOf = (x) => (x?.unavailable ? "Not available for your setup" : x?.noaccess ? "No access (ask the root user)" : "Consent service not running");
     if (L && !L.error) {
       big("dbLogBig", fmtN(L.act + L.db));
       $("dbLogSub").textContent = `log lines from ${nOf(L.services, "service")} · ${nOf(L.pii, "line")} with personal data masked`;
@@ -297,7 +298,7 @@ const Dashboard = (() => {
 
     // Needs attention: the most urgent items across modules, worst first.
     const items = [];
-    const add = (lvl, text, sub, view) => items.push({ lvl, text, sub, view });
+    const add = (lvl, text, sub, view) => PagePlan.usable(view) && items.push({ lvl, text, sub, view });
     if (B && !B.error) {
       if (B.overdue) add(0, `${nOf(B.overdue, "breach obligation")} overdue`, `Notices to the Board, ${term("plural", {lower: true})} or CERT-In are past their deadline`, "breach");
       if (B.next && !B.overdue) add(1, `${B.next.id}: ${B.next.label}`, `${B.next.text} · Rule 7 response clock`, "breach");
@@ -327,7 +328,7 @@ const Dashboard = (() => {
 
     // Compliance at a glance: one card per area, with its law and status.
     const stat = (label, v, cls = "") => `<div class="db-stat"><span>${esc(label)}</span><b class="${cls}">${v}</b></div>`;
-    const card = (view, title, law, data, status, stats, raw) => `<button class="db-mod" data-open="${view}"><div class="db-modhead"><b>${esc(title)}</b>${status}</div><span class="db-law">${esc(law)}</span>
+    const card = (view, title, law, data, status, stats, raw) => !PagePlan.usable(view) ? "" : `<button class="db-mod" data-open="${view}"><div class="db-modhead"><b>${esc(title)}</b>${status}</div><span class="db-law">${esc(law)}</span>
       <div class="db-stats">${data ? stats : `<p class="muted">${data === null ? "Checking…" : offOf(raw)}</p>`}</div></button>`;
     const pill = (cls, t) => `<span class="rt-pill ${cls}">${esc(t)}</span>`;
     const st = (bad, warn) => (bad ? pill("bad", "Action needed") : warn ? pill("warn", "Watch") : pill("ok", "On track"));
@@ -386,6 +387,7 @@ const Dashboard = (() => {
     context,
     show() {
       if (!D.started) { D.started = true; bind(); }
+      PagePlan.prune($("view-dashboard"));   // cards only for pages that work for this client
       paintCharts(); paintModules();
       refreshLogs(); refreshModules();
     },
