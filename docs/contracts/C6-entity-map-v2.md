@@ -115,5 +115,7 @@ routes give the same answers.
 
 - **Consent fields** stay in `default_policy.json`, as today.
 - **What each page can show** is contract C7.
-- **The wizard writing version 2 files:** comes with the new wizard steps (people, links). Until then it
-  writes version 1.
+- **The wizard** saves version 2 drafts: Scan review sets `personal_data`, People sets `people`, and Linked
+  data sets `links`, `session_tables` and `activity` from the paths `POST /api/setup/paths` suggests (C10).
+  A template's reference setup (version 1) is converted as `v1_to_v2` does, so keeping it still gives the
+  reference's rules.
