@@ -286,11 +286,23 @@ class EditSetup(unittest.TestCase):
         self.assertEqual(sa.folder_files(self.folder), self.current)
         self.assertEqual([v["version"] for v in sa.versions_index(self.versions)], [1, 2, 3])
 
+    def test_a_version_1_map_saved_as_version_2_lists_only_real_changes(self):
+        sa.save_version(self.versions, self.current, {"by": "root", "note": "before"})
+        new = copy.deepcopy(self.current)
+        v2 = cc.v1_to_v2(self.current["entity-map.json"], "Customer")
+        new["entity-map.json"] = {**v2, "config_version": 2}
+        new["client.json"] = {**new["client.json"], "name": "ShopSmart Two"}
+        e2 = sa.save_version(self.versions, new, {"by": "root", "note": "rename"})
+        self.assertEqual(e2["changes"], ['client.json name: "ShopSmart" -> "ShopSmart Two"', "entity-map.json: saved as version 2"])
+
     def test_changes_name_list_items(self):
         a = {"links": [{"label": "A", "on": 1}, {"label": "B", "on": 1}], "tags": ["x", "y"]}
         b = {"links": [{"label": "B", "on": 2}, {"label": "C", "on": 1}], "tags": ["x", "z"]}
         self.assertEqual(sa.json_changes(a, b, "f.json"),
                          ["f.json links[A]: removed", "f.json links[B].on: 1 -> 2", "f.json links[C]: added", 'f.json tags[1]: "y" -> "z"'])
+        pd = lambda *cs: {"personal_data": [{"table": "p", "column": c, "category": k} for c, k in cs]}
+        self.assertEqual(sa.json_changes(pd(("a", "name")), pd(("a", "contact"), ("b", "name")), "e.json"),
+                         ['e.json personal_data[p.a].category: "name" -> "contact"', "e.json personal_data[p.b]: added"])
 
     def test_a_folder_that_would_not_load_is_refused(self):
         bad = dict(self.current)

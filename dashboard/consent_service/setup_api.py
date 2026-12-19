@@ -775,8 +775,8 @@ def json_changes(a, b, path: str = "", out: list | None = None, limit: int = 40)
             else:
                 json_changes(a[k], b[k], p, out, limit)
     elif isinstance(a, list) and isinstance(b, list) and (a or b) and _item_key(a, b):
-        k = _item_key(a, b)
-        old, new = {x[k]: x for x in a}, {x[k]: x for x in b}
+        name_of = _item_key(a, b)
+        old, new = {name_of(x): x for x in a}, {name_of(x): x for x in b}
         for name in list(old) + [n for n in new if n not in old]:
             p = f"{path}[{name}]"
             if name not in new:
@@ -800,19 +800,37 @@ def json_changes(a, b, path: str = "", out: list | None = None, limit: int = 40)
     return out[:limit]
 
 
-def _item_key(a: list, b: list) -> str | None:
-    """The field that names each item of two versions of a list (id, label or table), when it is set and
-    different on every item of each."""
-    for k in ("id", "label", "table"):
-        sides = [[x.get(k) if isinstance(x, dict) else None for x in side] for side in (a, b)]
+def _item_key(a: list, b: list):
+    """What names each item of two versions of a list: its id, label, table, or table.column (personal_data),
+    whichever is set and different on every item of each. A function from item to name, or None."""
+    namers = [lambda x, k=k: x.get(k) for k in ("id", "label", "table")]
+    namers.append(lambda x: f"{x['table']}.{x['column']}" if isinstance(x.get("table"), str) and isinstance(x.get("column"), str) else None)
+    for name_of in namers:
+        sides = [[name_of(x) if isinstance(x, dict) else None for x in side] for side in (a, b)]
         if all(all(isinstance(v, str) and v for v in vs) and len(set(vs)) == len(vs) for vs in sides):
-            return k
+            return name_of
     return None
 
 
 def versions_index(root: Path) -> list:
     f = Path(root) / "index.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+
+
+def _file_changes(prev: dict, files: dict, k: str) -> list:
+    """What changed in one file. An entity map saved in the other version's form (ShopSmart's version 1 file
+    becomes version 2 on its first edit) is compared in version 2 form, so only real changes are listed."""
+    a, b = prev[k], files[k]
+    if k == "entity-map.json" and {a.get("config_version"), b.get("config_version")} == {1, 2}:
+        to2 = lambda em, folder: em if em.get("config_version") == 2 else client_config.v1_to_v2(
+            em, ((folder.get("client.json") or {}).get("principal_label") or {}).get("singular", ""))
+        try:
+            a2, b2 = to2(a, prev), to2(b, files)
+        except (KeyError, TypeError, AttributeError):
+            return json_changes(a, b, k)
+        strip = lambda em: {x: y for x, y in em.items() if x != "config_version"}
+        return [f"{k}: saved as version {b.get('config_version')}"] + json_changes(strip(a2), strip(b2), k)
+    return json_changes(a, b, k)
 
 
 def save_version(root: Path, files: dict, meta: dict) -> dict:
@@ -828,7 +846,7 @@ def save_version(root: Path, files: dict, meta: dict) -> dict:
     entry = {"version": n, "at": now_iso(), **meta,
              "changes": [] if prev is None else
              [f"{k}: removed" for k in prev if k not in files] + [f"{k}: added" for k in files if k not in prev]
-             + [line for k in files if k in prev for line in json_changes(prev[k], files[k], k)]}
+             + [line for k in files if k in prev for line in _file_changes(prev, files, k)]}
     tmp = root / "index.json.tmp"
     tmp.write_text(json.dumps(index + [entry], indent=1), encoding="utf-8")
     tmp.replace(root / "index.json")

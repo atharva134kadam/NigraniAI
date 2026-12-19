@@ -111,7 +111,10 @@ per kind. It keeps only counts.
 
 ## Edit setup (a copy that is set up)
 
-Once a client is set up, the routes above change the live setup instead of creating one:
+Once a client is set up, the routes above change the live setup instead of creating one. **The page:** Edit
+setup in the navigation, for the root user only (`dashboard/frontend/setup.js` in edit mode). It has the wizard's
+steps without Purposes & retention, opens any step directly, and ends in Apply; a Versions tab rolls back.
+The page plan's "not available" cards link to the step that fixes them.
 
 - **Which routes:** `activate` is refused (409). Every other route works, plus `apply`, `versions` and
   `rollback`, which are refused in setup mode.
@@ -162,8 +165,9 @@ Once a client is set up, the routes above change the live setup instead of creat
                 { "version": 1, "note": "The setup before the first edit", "changes": [] } ] }
 ```
 
-- **`changes`:** the difference from the version before. List items are named by their `id`, `label` or
-  `table` when they have one.
+- **`changes`:** the difference from the version before. List items are named by their `id`, `label`,
+  `table` or `table.column` when they have one. A version 1 entity map saved as version 2 (or back) is
+  compared in version 2 form: one line says so, and only real changes follow.
 - **Rollback:** `{"version": 1}` copies that version back. It is recorded as a new version, so history
   only grows, and the service restarts. Rolling back to the current version, or to one that doesn't exist,
   is refused.

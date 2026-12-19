@@ -10,10 +10,9 @@
 const PagePlan = (() => {
   const BASE = ((window.COMPLIANCE_CONFIG || {}).CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
   const FRESH_MS = 5 * 60e3;   // the server keeps its plan for 5 minutes too
-  // The setup step each fix_step names, numbered as in the wizard.
-  const STEPS = { company: [1, "Company"], connect: [2, "Connect database"], scan: [3, "Scan review"], people: [4, "People"],
-                  links: [5, "Linked data"], consent: [6, "Consent & rights"], retention: [7, "Purposes & retention"],
-                  logs: [8, "Logs"], pages: [9, "Pages & alerts"] };
+  // The setup step each fix_step names. Edit setup numbers its steps differently, so only names are shown.
+  const STEPS = { company: "Company", connect: "Connect database", scan: "Scan review", people: "People", links: "Linked data",
+                  consent: "Consent & rights", retention: "Purposes & retention", logs: "Logs", pages: "Pages & alerts" };
   let plan = null, at = 0, pending = null;
 
   const page = (id) => plan?.pages?.find((p) => p.id === id) || null;
@@ -22,7 +21,16 @@ const PagePlan = (() => {
   const detector = (id) => plan?.detectors?.find((d) => d.id === id) || null;
   // Why a detector can't run ("" when it can, or when there's no plan).
   const why = (id) => { const d = detector(id); return d && !d.on ? d.missing.map((m) => m.text).join(" · ") : ""; };
-  const stepText = (s) => (STEPS[s] ? `setup step ${STEPS[s][0]}, ${STEPS[s][1]}` : "setup");
+  const stepText = (s) => (STEPS[s] ? `the setup's ${STEPS[s]} step` : "the setup");
+  // The root user can open Edit setup at that step (Purposes & retention isn't one of its steps: rules change on their pages).
+  const fixButton = (s) => (typeof ME !== "undefined" && ME?.root && STEPS[s] && s !== "retention"
+    ? ` <button type="button" class="link pp-fix" data-pp-fix="${esc(s)}">Open in Edit setup</button>` : "");
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pp-fix]");
+    if (!b || typeof Setup === "undefined") return;
+    Setup.openAt(b.dataset.ppFix);
+    show("setup");
+  });
   const key = (p) => JSON.stringify(p && [p.pages, p.detectors]);
 
   // Read the plan; resolves true when it changed. Never throws, and never holds the page for more than 4 s.
@@ -62,7 +70,7 @@ const PagePlan = (() => {
     [...sec.classList].filter((c) => c.startsWith("pp-off-")).forEach((c) => sec.classList.remove(c));
     const p = page(view);
     if (!p || p.state === "full") return true;
-    const item = (m) => `<li><span>${esc(m.text)}</span><small>Added in ${esc(stepText(m.fix_step))}</small></li>`;
+    const item = (m) => `<li><span>${esc(m.text)}</span><small>Added in ${esc(stepText(m.fix_step))}${fixButton(m.fix_step)}</small></li>`;
     if (p.state === "unavailable") {
       sec.classList.add("pp-unavail");
       sec.insertAdjacentHTML("afterbegin", `<section class="panel pp-box pp-card" role="status">

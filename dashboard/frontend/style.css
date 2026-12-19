@@ -2401,3 +2401,25 @@ body.setup-mode #nav [data-view]:not([data-view="setup"]){display:none}
 .skip-link:focus{top:10px}
 /* Reduced motion */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+/* Edit setup (M4-4): steps as buttons, Change/Versions tabs, version history */
+button.setup-step{background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0;text-align:center}
+button.setup-step:hover .setup-step-title{color:var(--primary-text)}
+button.setup-step:focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:6px}
+.setup-tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.setup-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;font:inherit;font-weight:500;color:var(--muted);cursor:pointer;margin-bottom:-1px}
+.setup-tabs button.on{color:var(--primary-text);border-bottom-color:var(--primary)}
+.setup-tabs button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.setup-note{padding:16px 18px}
+.setup-note h4{margin:0 0 6px}
+.locked-val{margin:4px 0 0;font-weight:500}
+.ver-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.ver{padding:14px 16px}
+.ver.live{border-color:var(--primary)}
+.ver-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ver-head .btn{margin-left:auto}
+.ver p{margin:6px 0}
+.ver-changes{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.ver-changes code{white-space:normal;word-break:break-word}
+.pp-fix{margin-left:6px;font-size:inherit}
+@media (max-width:640px){.ver-head .btn{margin-left:0}}
+button.setup-step.active .setup-step-num{background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text)}

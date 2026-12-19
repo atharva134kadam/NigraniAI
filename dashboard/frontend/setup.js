@@ -6,6 +6,10 @@
    through up to 4 tables (suggested by POST /api/setup/paths), and a category for every personal column.
    Database settings stay in this page's memory only: they are sent with test-db and discover,
    never saved in the draft. Activation shows the .env lines to add instead.
+   Edit setup: on a copy that is set up, the same page changes the live setup (contract C10, "Edit setup"). The
+   steps open in any order, Purposes & retention is left out (rules change on their own pages), the connection is
+   optional (needed only to scan again and for the dry run), and the last step applies the edit as a new version.
+   A Versions tab lists every version with what changed, and rolls back to one.
    Mock mode: ?mock=setup answers from setup-fixtures/ (no server needed). */
 const Setup = (() => {
   const BASE = ((window.COMPLIANCE_CONFIG || {}).CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
@@ -26,6 +30,9 @@ const Setup = (() => {
     { id: "dryrun", title: "Dry run", icon: "i-gauge" },
     { id: "review", title: "Review & activate", icon: "i-key" },
   ];
+  // Edit setup (a copy that is set up): the same steps on the live setup, without Purposes & retention (rules are
+  // never rewritten by an edit; they change on their own pages), ending in Apply instead of Activate.
+  const ST = () => (S.edit ? STEPS.filter((x) => x.id !== "retention").map((x) => (x.id === "review" ? { ...x, title: "Review & apply" } : x)) : STEPS);
   // [field name sent to the server, label, placeholder, input type]
   const DB_KINDS = [
     { value: "supabase", label: "Supabase", fields: [["supabase_url", "Project URL", "https://<project>.supabase.co", "url"], ["service_key", "Read-only key", "", "password"]] },
@@ -61,6 +68,12 @@ const Setup = (() => {
     sample: null,        // the sample test's result
     events: null,        // GET /api/setup/events
     dry: null,           // POST /api/setup/dry-run result for the saved draft
+    edit: false,         // Edit setup: this copy is set up and the steps change the live setup
+    version: 1,          // Edit setup: the live version
+    edited: false,       // Edit setup: a saved edit that isn't applied yet
+    tab: "change",       // Edit setup: "change" (the steps) or "versions"
+    versions: null,      // GET /api/setup/versions
+    applied: null,       // POST /api/setup/apply or /rollback result
   };
 
   /* ---------- API (real or mock) ---------- */
@@ -144,7 +157,7 @@ const Setup = (() => {
 
   const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
 
-  async function saveDraft(resumeAt = Math.min(S.step + 1, STEPS.length - 1)) {
+  async function saveDraft(resumeAt = Math.min(S.step + 1, ST().length - 1)) {
     const d = S.draft, em = d.entity_map;
     const people = em.people.map((p) => {
       const x = { ...p, columns: clean(p.columns) };
@@ -179,29 +192,37 @@ const Setup = (() => {
     const el = $("setupBody");
     if (!el) return;
     if (S.activated) return renderActivated(el);
+    if (S.applied) return renderApplied(el);
+    if (S.edit && S.tab === "versions") return renderVersions(el);
+    // Edit setup: every step can be opened directly (the setup is complete); the wizard goes in order.
+    const stepTag = S.edit ? "button" : "div";
     el.innerHTML = `
       <div class="setup-shell">
         <header class="setup-head">
-          <div class="setup-progress" role="progressbar" aria-valuenow="${S.step + 1}" aria-valuemin="1" aria-valuemax="${STEPS.length}" aria-label="Setup progress">
-            ${STEPS.map((s, i) => `
-              <div class="setup-step${i === S.step ? " active" : ""}${i < S.step ? " done" : ""}">
+          ${editTabs()}
+          <div class="setup-progress" role="progressbar" aria-valuenow="${S.step + 1}" aria-valuemin="1" aria-valuemax="${ST().length}" aria-label="Setup progress">
+            ${ST().map((s, i) => `
+              <${stepTag} ${S.edit ? `type="button" data-goto="${i}" aria-current="${i === S.step ? "step" : "false"}"` : ""} class="setup-step${i === S.step ? " active" : ""}${i < S.step || S.edit ? " done" : ""}">
                 <span class="setup-step-num">${i + 1}</span>
                 <span class="setup-step-title">${esc(s.title)}</span>
                 <svg class="setup-step-icon"><use href="#${s.icon}"/></svg>
-              </div>`).join("")}
+              </${stepTag}>`).join("")}
           </div>
-          <h2>Set up a client${S.draft.client.name ? `: ${esc(S.draft.client.name)}` : ""}${MOCK ? ' <span class="cp-tag">demo data</span>' : ""}</h2>
+          ${S.edit ? `<h2>Edit setup: ${esc(S.draft.client.name)} <span class="cp-tag">version ${S.version} live</span>${S.edited ? ' <span class="cp-tag warn">saved edit, not applied</span>' : ""}</h2>
+              <p class="muted">Changes are saved as you go but change nothing until you apply them on the last step. Each apply is a new version you can roll back.</p>`
+            : `<h2>Set up a client${S.draft.client.name ? `: ${esc(S.draft.client.name)}` : ""}${MOCK ? ' <span class="cp-tag">demo data</span>' : ""}</h2>`}
         </header>
         <div class="setup-content"><div id="stepBody" class="panel setup-body"></div></div>
         <footer class="setup-foot">
           <div id="stepError" class="setup-error" role="alert" hidden></div>
           <div class="setup-actions">
             <button type="button" id="btnBack" class="btn ghost" data-act="back" ${S.step === 0 ? "disabled" : ""}>Back</button>
-            <button type="button" id="btnNext" class="btn primary" data-act="next">${S.step === STEPS.length - 1 ? "Activate" : "Next"}</button>
+            <button type="button" id="btnNext" class="btn primary" data-act="next">${S.step < ST().length - 1 ? "Next" : S.edit ? `Apply as version ${S.version + 1}` : "Activate"}</button>
           </div>
         </footer>
       </div>`;
-    const id = STEPS[S.step].id;
+    const id = ST()[S.step].id;
+    if (noScan() && SCAN_STEPS[id]) { $("stepBody").innerHTML = noScanNote(SCAN_STEPS[id]); return; }
     $("stepBody").innerHTML = steps[id]();
     if (id === "connect") renderDbFields($("dbKind").value);
     if (id === "scan" && !S.discover) runDiscover();
@@ -227,9 +248,15 @@ const Setup = (() => {
 
   function toast(msg, ok) { const t = document.createElement("div"); t.className = `ttoast ${ok ? "ok" : ""}`; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3000); }
 
+  // The saved value stays an option even when the scan doesn't list it (Edit setup without a new scan).
   const select = (name, options, value, { required = false, none = "Select…" } = {}) =>
-    `<select name="${name}" ${required ? "required" : ""}><option value="">${esc(none)}</option>${options.map((o) =>
+    `<select name="${name}" ${required ? "required" : ""}><option value="">${esc(none)}</option>${(value && !options.includes(value) ? [value, ...options] : options).map((o) =>
       `<option value="${esc(o)}" ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  // Edit setup with no scan of the database: the steps that pick tables keep the live answers as they are.
+  const noScan = () => S.edit && !S.discover && !S.conn;
+  const SCAN_STEPS = { scan: "The personal data columns", people: "The kinds of people", linked: "The linked tables" };
+  const noScanNote = (what) => `<div class="panel setup-note" role="status"><h4>${esc(what)} stay as they are</h4>
+      <p class="muted">Changing them needs a scan of your database as it is now. Go back to <b>Connect database</b>, enter the read-only settings, and the scan runs on the next step.</p></div>`;
 
   /* ---------- Steps ---------- */
   const steps = {
@@ -237,10 +264,10 @@ const Setup = (() => {
       const c = S.draft.client;
       return `<form id="companyForm" class="setup-fields">
         <div class="field"><label>Company name</label><input type="text" name="name" value="${esc(c.name)}" required maxlength="120" autocomplete="organization"></div>
-        <div class="field"><label>Industry template</label>
+        ${S.edit ? `<div class="field"><label>Industry template</label><p class="locked-val">${esc(tpl()?.name || c.template)} <span class="muted">· the template, client id and database can't change in Edit setup</span></p><input type="hidden" name="template" value="${esc(c.template)}"></div>` : `<div class="field"><label>Industry template</label>
           <select name="template" id="tplPick" required><option value="">Select…</option>
             ${S.templates.map((t) => `<option value="${esc(t.id)}" ${c.template === t.id ? "selected" : ""}>${esc(t.name)} — ${esc(t.description)}</option>`).join("")}
-          </select></div>
+          </select></div>`}
         <div class="field"><label>Short description (optional)</label><input type="text" name="description" value="${esc(c.description)}" maxlength="300" placeholder="e.g. An Indian e-commerce website"></div>
         <fieldset class="field"><legend>What do you call the people whose data you hold?</legend>
           <div class="two-col">
@@ -253,10 +280,13 @@ const Setup = (() => {
     },
 
     connect: () => `<form id="connectForm" class="setup-fields" autocomplete="off">
-        <p class="muted">Use a <b>read-only</b> database user. These settings stay in this page only: they are not saved, and you add them to the new client's <code>.env</code> after activating.</p>
+        ${S.edit ? `<p class="muted"><b>Optional.</b> Enter the read-only settings again to scan your database as it is now (to change people, linked tables or personal columns) and to run the dry run. They stay in this page only and are not saved.
+            To change only names, consent columns, logs or alerts, leave them empty and press Next.</p>`
+          : `<p class="muted">Use a <b>read-only</b> database user. These settings stay in this page only: they are not saved, and you add them to the new client's <code>.env</code> after activating.</p>`}
         <div class="field"><label>Database</label>
-          <select name="kind" id="dbKind" required><option value="">Select…</option>
-            ${DB_KINDS.map((k) => `<option value="${k.value}" ${(S.conn?.kind || S.draft.client.database.kind) === k.value ? "selected" : ""}>${k.label}</option>`).join("")}
+          ${S.edit ? `<input type="hidden" name="kind" value="${esc(S.draft.client.database.kind)}">` : ""}
+          <select ${S.edit ? "disabled" : 'name="kind"'} id="dbKind" required><option value="">Select…</option>
+            ${DB_KINDS.map((k) => `<option value="${k.value}" ${(S.edit ? S.draft.client.database.kind : S.conn?.kind || S.draft.client.database.kind) === k.value ? "selected" : ""}>${k.label}</option>`).join("")}
           </select></div>
         <div id="dbFields"></div>
         <div class="field">
@@ -402,7 +432,8 @@ const Setup = (() => {
       const src = S.draft.client.logs.source, lm = S.draft.log_mapping;
       const mapRows = Object.entries(lm.fields || {});
       const lvlRows = Object.entries(lm.level_map || {});
-      const ours = (v) => `<select name="m_ours" aria-label="NigraniAI field">${LOG_FIELDS.map(([f, d]) => `<option value="${f}" ${v === f ? "selected" : ""}>${f}${d ? ` · ${esc(d)}` : ""}</option>`).join("")}</select>`;
+      // A saved mapping may name a column the list doesn't describe (is_demo, scenario): it stays an option.
+      const ours = (v) => `<select name="m_ours" aria-label="NigraniAI field">${(v && !LOG_FIELDS.some(([f]) => f === v) ? [[v, ""], ...LOG_FIELDS] : LOG_FIELDS).map(([f, d]) => `<option value="${f}" ${v === f ? "selected" : ""}>${f}${d ? ` · ${esc(d)}` : ""}</option>`).join("")}</select>`;
       const t = S.sample;
       return `<form id="logsForm" class="setup-fields" autocomplete="off">
           <fieldset class="field"><legend>How do your application logs reach NigraniAI?</legend>
@@ -466,6 +497,7 @@ Content-Type: application/x-ndjson</pre>
 
     dryrun: () => {
       const r = S.dry;
+      if (!S.conn && !MOCK && S.edit) return `<div class="panel setup-note" role="status"><h4>Dry run skipped</h4><p class="muted">The dry run reads your database, and the connection is never saved. To run it, go back to <b>Connect database</b> and enter the read-only settings. You can apply without it: the edit is still checked against the last scan and the DPDP baseline.</p></div>`;
       if (!S.conn && !MOCK) return `<div class="panel setup-error" role="alert">The dry run reads your database, and the connection is never saved. Go back to <b>Connect database</b> and test it again, then return here.</div>`;
       if (!r || r.running) return `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Running every page's checks on your real data (a sample of ${DRY_SAMPLE} people)…</p></div>`;
       if (r.error) return `<div class="panel setup-error" role="alert">${esc(r.error)}</div><p><button type="button" class="btn ghost" data-act="run-dry">Run again</button></p>`;
@@ -494,21 +526,27 @@ Content-Type: application/x-ndjson</pre>
       return `<div class="review-summary">
           <section class="panel"><h3>Company</h3><p>${esc(d.client.name)} · ${esc(tpl()?.name || d.client.template)} · ${esc(singular())} / ${esc(plural())}</p></section>
           <section class="panel"><h3>Database</h3><p>${esc((DB_KINDS.find((k) => k.value === d.client.database.kind) || {}).label || "—")} · ${
-            !S.connOk ? "go back to Connect database and test it again (the connection is never saved)" : S.readOnly ? "tested, read-only" : "tested; NigraniAI only reads (confirmed)"}</p></section>
+            S.edit ? (S.conn ? "unchanged; scanned again for this edit" : `unchanged; checked against ${S.discover ? "the last scan" : "the live setup (no scan)"}`)
+            : !S.connOk ? "go back to Connect database and test it again (the connection is never saved)" : S.readOnly ? "tested, read-only" : "tested; NigraniAI only reads (confirmed)"}</p></section>
           <section class="panel"><h3>Personal data</h3><p>${em.personal_data.length} columns: ${Object.entries(cats).map(([k, n]) => `${esc((CATEGORIES.find(([v]) => v === k) || [k, k])[1].replace(/ \(.*/, ""))} ${n}`).join(" · ") || "none"}</p></section>
           ${em.people.map((p, i) => `<section class="panel"><h3>${esc(words(p, i).plural)}</h3><p>${esc(p.table)} (id: ${esc(p.key)})${i === 0 ? " · the main kind of person" : ""}</p>
             <p>${linksOf(p).map((l) => `${esc(l.label)}${l.path.length > 1 ? ` <span class="muted">(${l.path.length} steps)</span>` : ""}: ${esc(l.on_erasure)}${l.hold ? ` (${esc(l.hold)})` : ""}`).join(" · ") || "No linked data"}</p></section>`).join("")}
           <section class="panel"><h3>Consent and erasure columns</h3><p>${Object.entries({ ...clean(d.consent), ...clean(p0.erasure) }).map(([k, v]) => `${esc(k.replace(/_/g, " "))}: ${esc(v)}`).join(" · ") || "none"}</p></section>
-          <section class="panel"><h3>Purposes and retention</h3><p>${purposes().length} purposes, ${rules().length} retention rules.
+          ${S.edit ? `<section class="panel"><h3>Purposes, retention and breach rules</h3><p>Not changed by Edit setup: change them on the Consent, Retention and Breach pages.
+            After applying, anything this edit makes out of date there is listed for you to fix.${Object.values(d.events || {}).some(Boolean) ? " Renamed alert events are the exception: they go into the breach rules as a new version." : ""}</p></section>`
+          : `<section class="panel"><h3>Purposes and retention</h3><p>${purposes().length} purposes, ${rules().length} retention rules.
             ${S.rulesFrom === "reference" ? `Starting rules: the ${esc(S.discover?.reference?.name || "reference")} setup, unchanged.` : S.rulesFrom === "template" ? `Starting rules: built from the ${esc(tpl()?.name || "")} template and your answers.` : ""}
-            ${em.people.length > 1 ? `<br><span class="muted">Retention and consent rules follow ${esc(plural().toLowerCase())} for now; the other kinds of people and their links appear on the Data map.</span>` : ""}</p></section>
+            ${em.people.length > 1 ? `<br><span class="muted">Retention and consent rules follow ${esc(plural().toLowerCase())} for now; the other kinds of people and their links appear on the Data map.</span>` : ""}</p></section>`}
           <section class="panel"><h3>Logs</h3><p>${d.client.logs.source === "log_service" ? `Sent to the log service as client <code>${esc(clientId())}</code> · ${Object.keys(d.log_mapping.fields || {}).length} fields mapped` : "Already in NigraniAI's shared log tables"}</p></section>
           <section class="panel"><h3>Alerts</h3><p>${(S.events?.events || Object.keys(d.events || {}).map((id) => ({ id, text: id }))).map((e) => `${esc(e.text)}: ${d.events?.[e.id] ? `<code>${esc(d.events[e.id])}</code>` : "<span class=\"muted\">not named, its check stays off</span>"}`).join("<br>") || "No event names needed"}</p></section>
           ${S.dry?.checks ? `<section class="panel ${S.dry.ready ? "ok" : "warn"}"><h3>Dry run</h3><p>${S.dry.ready ? `All ${S.dry.checks.length} checks passed.` : `${S.dry.checks.filter((c) => !c.ok).length} of ${S.dry.checks.length} checks failed; the pages they stand for will show it.`}
             ${(S.dry.plan?.pages || []).filter((p) => p.state !== "full").map((p) => `${esc(TITLE[p.id] || p.id)}: ${p.state === "limited" ? "limited" : "not available"}`).join(" · ")}</p></section>` : ""}
           <section class="panel ${issues.length ? "warn" : "ok"}"><h3>Checks</h3>${issues.length
-            ? `<p>Fix these before activating:</p><ul class="disc-list">${issues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+            ? `<p>Fix these before ${S.edit ? "applying" : "activating"}:</p><ul class="disc-list">${issues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
             : "<p>✓ Every table and column exists, and nothing is weaker than the law requires.</p>"}</section>
+          ${S.edit ? `<section class="panel"><h3>Apply</h3>
+            <label class="field"><span>What changed, in a few words <small>(kept with the version)</small></span><input type="text" id="applyNote" maxlength="200" placeholder="e.g. Guests added; D5 event renamed" value="${esc(S.note || "")}"></label>
+            <p class="muted">Applying makes this version ${S.version + 1} and restarts the service as the changed setup (a few seconds). You can roll back from <b>Versions</b>.</p></section>` : ""}
         </div>`;
     },
   };
@@ -747,7 +785,7 @@ Content-Type: application/x-ndjson</pre>
   async function loadEvents() {
     try { S.events = await api("GET", "/events"); }
     catch (e) { S.events = { events: [] }; showError(e.message); }
-    if (STEPS[S.step].id === "pages") render();
+    if (ST()[S.step].id === "pages") render();
   }
   function readEvents() {
     const f = $("pagesForm");
@@ -763,7 +801,7 @@ Content-Type: application/x-ndjson</pre>
     render();
     try { S.dry = await api("POST", "/dry-run", S.conn || {}); }
     catch (e) { S.dry = { error: e.message }; }
-    if (STEPS[S.step].id === "dryrun") render();
+    if (ST()[S.step].id === "dryrun") render();
   }
 
   /* ---------- Scan review: a category for every personal column ---------- */
@@ -873,7 +911,7 @@ Content-Type: application/x-ndjson</pre>
     render();
     await Promise.all(jobs);
     for (const p of people()) if (!S.linksSet.has(p.id) && S.paths[p.id]?.paths) defaultLinks(p);
-    if (STEPS[S.step].id === "linked") render();
+    if (ST()[S.step].id === "linked") render();
   }
   // First time: every suggested table ticked, named and set up from the template's hints.
   function defaultLinks(p) {
@@ -1004,9 +1042,15 @@ Content-Type: application/x-ndjson</pre>
   }
 
   async function saveStep() {
-    const id = STEPS[S.step].id;
+    const id = ST()[S.step].id;
     const d = S.draft;
-    if (id === "company") {
+    if (noScan() && SCAN_STEPS[id]) {
+      // Edit setup without a scan: these answers stay as they are.
+    } else if (S.edit && id === "connect" && ![...document.querySelectorAll("#dbFields input")].some((x) => x.value.trim())) {
+      S.conn = null; S.connOk = false; S.readOnly = null;       // no connection: the steps keep the live tables
+    } else if (S.edit && id === "dryrun" && !S.conn && !MOCK) {
+      // Edit setup without a connection: the dry run is skipped.
+    } else if (id === "company") {
       const f = formData("companyForm"); if (!f) return false;
       const t = S.templates.find((x) => x.id === f.template);
       d.client = { ...d.client, name: f.name.trim(), template: f.template, industry: f.template, description: f.description.trim() || t?.description || "",
@@ -1070,7 +1114,8 @@ Content-Type: application/x-ndjson</pre>
     setBusy(true);
     try {
       if (!await saveStep()) return;
-      if (S.step < STEPS.length - 1) { S.step++; render(); }
+      if (S.step < ST().length - 1) { S.step++; skipNoScan(1); render(); }
+      else if (S.edit) await applyEdit();
       else await activate();
     } catch (e) { showError(e.message); }
     finally { setBusy(false); }
@@ -1078,7 +1123,7 @@ Content-Type: application/x-ndjson</pre>
 
   // Keep what was typed on the step being left.
   function keepTyped() {
-    const id = STEPS[S.step].id;
+    const id = ST()[S.step].id;
     if (id === "retention") readRetention();
     if (id === "people") readPeople(false);
     if (id === "linked") readLinks();
@@ -1087,10 +1132,25 @@ Content-Type: application/x-ndjson</pre>
   }
   const pathsKey = (p) => `${p.table}.${p.key}|${p.auth_link ? `${p.auth_link.table}.${p.auth_link.id}` : ""}`;
   const needsPaths = (p) => p.table && (!S.paths[p.id] || (!S.paths[p.id].loading && S.paths[p.id].key !== pathsKey(p)));
+  // Edit setup without a connection: Next and Back pass over the steps that need a scan.
+  function skipNoScan(dir) { while (noScan() && SCAN_STEPS[ST()[S.step]?.id] && S.step > 0 && S.step < ST().length - 1) S.step += dir; }
+  // Edit setup: open any step. The step being left is checked and saved first, as Next does.
+  async function goTo(i) {
+    if (S.busy || i === S.step) return;
+    showError("");
+    setBusy(true);
+    try { if (await saveStep()) { S.step = i; render(); } }
+    catch (e) { showError(e.message); }
+    finally { setBusy(false); }
+  }
+  // Another page opens Edit setup at the step that fixes something (the page plan's fix_step).
+  const FIX_STEP = { links: "linked" };
+  function openAt(fixStep) { S.jump = FIX_STEP[fixStep] || fixStep; }
+
   function back() {
     if (S.busy || S.step === 0) return;
     keepTyped();
-    S.step--; render();
+    S.step--; skipNoScan(-1); render();
   }
 
   function pickPrincipal(t) {
@@ -1165,7 +1225,91 @@ Content-Type: application/x-ndjson</pre>
     if (S.activated.restarting) waitForRestart();
   }
 
-  async function waitForRestart() {
+  /* ---------- Edit setup: apply, versions, rollback ---------- */
+  function editTabs() {
+    if (!S.edit) return "";
+    return `<div class="setup-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="change" aria-selected="${S.tab === "change"}" class="${S.tab === "change" ? "on" : ""}">Change setup</button>
+        <button type="button" role="tab" data-tab="versions" aria-selected="${S.tab === "versions"}" class="${S.tab === "versions" ? "on" : ""}">Versions</button>
+      </div>`;
+  }
+
+  async function applyEdit() {
+    if ((S.problems || []).length || S.baseline?.issues?.length) { render(); showError("Fix the checks listed above first."); return; }
+    S.note = ($("applyNote")?.value || "").trim();
+    const res = await api("POST", "/apply", S.note ? { note: S.note } : {});
+    S.applied = { kind: "apply", ...res };
+    render();
+    if (res.restarting) waitForRestart(true);
+  }
+
+  async function loadVersions() {
+    try { S.versions = await api("GET", "/versions"); }
+    catch (e) { S.versions = { error: e.message }; }
+    if (S.tab === "versions") render();
+  }
+
+  async function rollback(n) {
+    if (!confirm(`Roll back to version ${n}?\n\nIts setup becomes the live setup again, as version ${(S.versions?.current || S.version) + 1}. The service restarts. Rules edited on the Consent, Retention and Breach pages are not changed.`)) return;
+    S.busy = true;
+    try {
+      const res = await api("POST", "/rollback", { version: n });
+      S.applied = { kind: "rollback", to: n, ...res };
+      render();
+      if (res.restarting) waitForRestart(true);
+    } catch (e) { toast(e.message); }
+    finally { S.busy = false; }
+  }
+
+  const atText = (at) => (at ? new Date(at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "");
+  const changeList = (c) => (c?.length ? `<ul class="ver-changes">${c.map((x) => `<li><code>${esc(x)}</code></li>`).join("")}</ul>` : `<p class="muted">No changes recorded.</p>`);
+
+  function renderVersions(el) {
+    const v = S.versions;
+    el.innerHTML = `<div class="setup-shell"><header class="setup-head">${editTabs()}
+        <h2>Versions of ${esc(S.draft.client.name)}'s setup</h2>
+        <p class="muted">Every apply and rollback is kept. Rolling back makes an older version live again as a new version, so nothing is lost.</p></header>
+      <div class="setup-content">${!v ? `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Loading versions…</p></div>`
+        : v.error ? `<div class="panel setup-error" role="alert">${esc(v.error)}</div>`
+        : `<ol class="ver-list">${v.versions.map((x) => `<li class="panel ver${x.version === v.current ? " live" : ""}">
+            <div class="ver-head"><b>Version ${x.version}</b>${x.version === v.current ? ' <span class="rt-pill ok">Live</span>' : ""}
+              <span class="muted">${esc(atText(x.at))}${x.by ? ` · ${esc(x.by)}` : ""}</span>
+              ${x.version === v.current ? "" : `<button type="button" class="btn ghost sm" data-rollback="${x.version}">Roll back to this</button>`}</div>
+            <p>${esc(x.note || "")}${x.restored ? ` <span class="muted">(version ${x.restored} restored)</span>` : ""}</p>
+            ${x.version === 1 && !x.changes?.length ? "" : `<details${x.version === v.current ? " open" : ""}><summary>${x.changes?.length || 0} change${x.changes?.length === 1 ? "" : "s"} from the version before</summary>${changeList(x.changes)}</details>`}
+          </li>`).join("")}</ol>`}</div></div>`;
+  }
+
+  function renderApplied(el) {
+    const a = S.applied, back = a.back;
+    el.innerHTML = `<div class="setup-shell"><div class="panel setup-body setup-done">
+        <section class="panel ok"><h3>✓ ${a.kind === "rollback" ? `Rolled back to version ${esc(a.to)}: now version ${esc(a.version)}` : `Version ${esc(a.version)} applied`}${back ? "" : " — restarting the service…"}</h3>
+          ${back ? `<p>The service is running the new setup.</p>` : `<p class="muted">The page reloads by itself when the service is back.</p>`}</section>
+        <section class="panel"><h3>What changed</h3>${changeList(a.changes)}</section>
+        ${a.review?.length ? `<section class="panel warn"><h3>Check these pages</h3><p class="muted">Rules edited on their own pages are never rewritten. This edit made these out of date:</p>
+          <ul class="disc-list">${a.review.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>` : ""}
+        ${back ? `<p><a class="btn primary" href="#dashboard">Back to the dashboard</a></p>` : ""}
+      </div></div>`;
+  }
+
+  async function waitForRestart(edit = false) {
+    if (edit) {
+      // Edit setup: the service restarts as the same client about 1.5 s after answering, so wait for it to go
+      // away first, then for it to answer again; then reload so every page reads the new setup and page plan.
+      await new Promise((r) => setTimeout(r, 2500));
+      for (let i = 0; i < 60; i++) {
+        try {
+          const h = await (await fetch(`${BASE}/api/health`, { cache: "no-store" })).json();
+          if (h.ok) {
+            sessionStorage.setItem("nigrani.setupDone", JSON.stringify(S.applied));
+            location.hash = "#setup"; location.reload(); return;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      toast("The service did not come back: check its terminal");
+      return;
+    }
     // The service restarts as the new client (demo copies); open the dashboard when it is back.
     for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -1186,11 +1330,15 @@ Content-Type: application/x-ndjson</pre>
     S.bound = true;
     const root = $("setupBody");
     root.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-act], [data-principal]");
+      const b = e.target.closest("[data-act], [data-principal], [data-goto], [data-tab], [data-rollback]");
       if (!b || S.busy) return;
+      if (b.dataset.tab) { if (S.tab === "change" && $("stepBody")) keepTyped(); S.tab = b.dataset.tab; if (S.tab === "versions") { S.versions = null; loadVersions(); } return render(); }
+      if (b.dataset.rollback) return rollback(Number(b.dataset.rollback));
+      if (b.dataset.goto !== undefined) return goTo(Number(b.dataset.goto));
       if (b.dataset.principal) return pickPrincipal(b.dataset.principal);
       const act = b.dataset.act, i = Number(b.dataset.i);
       if (act === "next") return next();
+      if (act === "rediscover" && !S.conn && S.edit) return showError("Go back to Connect database and enter the read-only settings to scan again.");
       if (act === "back") return back();
       if (act === "test") return testConnection();
       if (act === "copy-sql") return copy("roSql");
@@ -1276,12 +1424,25 @@ Content-Type: application/x-ndjson</pre>
       if (MOCK) await loadFixtures();
       S.templates = await api("GET", "/templates");
       const st = await api("GET", "/state");
+      S.edit = st.mode === "edit";
+      if (S.edit) {
+        S.version = st.version || 1; S.edited = !!st.edited; S.applied = null;
+        const done = sessionStorage.getItem("nigrani.setupDone");       // back after an apply or a rollback
+        if (done) { sessionStorage.removeItem("nigrani.setupDone"); try { S.applied = { ...JSON.parse(done), back: true }; } catch {} }
+      }
       if (st.client && Object.keys(st.client).length) {
         S.draft = fromState(st);
         S.discover = st.discover || S.mockFixtures.discover || null;
-        S.step = Math.min(Math.max(0, st.step || 0), STEPS.length - 1);
+        S.step = Math.min(Math.max(0, st.step || 0), ST().length - 1);
         if (!MOCK && S.step > 1 && !S.discover) S.step = 1;          // nothing discovered yet: go back to Connect
-        if (st.done) S.activated = { client_dir: st.activated?.client_dir || "", next: "This draft was already activated." };
+        if (st.done && !S.edit) S.activated = { client_dir: st.activated?.client_dir || "", next: "This draft was already activated." };
+        if (S.edit) {
+          if (!st.edited) S.step = 0;
+          if (!S.discover && S.step > 1) S.step = Math.max(0, ST().findIndex((x) => x.id === "logs"));   // no scan: those steps are skipped
+          const j = S.jump ? ST().findIndex((x) => x.id === S.jump) : -1;
+          if (j >= 0) { S.step = j; S.tab = "change"; }
+          S.jump = null;
+        }
       }
     } catch (e) {
       $("setupBody").innerHTML = `<div class="panel setup-error" role="alert">${esc(e.message)}</div>`;
@@ -1290,5 +1451,5 @@ Content-Type: application/x-ndjson</pre>
     render();
   }
 
-  return { show };
+  return { show, openAt };
 })();
