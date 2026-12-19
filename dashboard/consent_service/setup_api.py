@@ -136,7 +136,8 @@ def discover(body, data_dir: Path, templates_root: Path | None = None):
         if ref:
             missing = reference_missing(ref, out)
             out["reference"] = {"name": ref["name"], "match": not missing, "missing": missing[:10],
-                                **({"entity_map": ref["entity_map"], "consent": ref["consent"], "log_mapping": ref["log_mapping"]} if not missing else {})}
+                                **({"entity_map": ref["entity_map"], "consent": ref["consent"], "log_mapping": ref["log_mapping"],
+                                    "events": current_events(ref["docs"].get("breach") or {})} if not missing else {})}
     d = data_dir / "setup"
     d.mkdir(parents=True, exist_ok=True)
     (d / "discover.json").write_text(json.dumps({"at": now_iso(), **out}, indent=1), encoding="utf-8")

@@ -4997,11 +4997,19 @@ def setup_rollback(user, body):
 
 
 def log_status(token):
-    """Proof that logs are arriving: the newest line and the count over the last 24 hours."""
+    """Proof that logs are arriving: the newest line and the count over the last 24 hours. In setup mode it answers
+    for the client being set up (its id and log source from the saved draft), not the placeholder."""
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    cid, source = CLIENT_ID, CLIENT["logs"]["source"]
+    if SETUP_MODE and _setup_json(DRAFT_FILE):
+        c = setup_api.normalise_draft(_setup_json(DRAFT_FILE))["client"]
+        cid, source = c["client_id"] or cid, c["logs"]["source"]
+    if source == "log_service" and not log_store.enabled():   # sent to the log service, but this copy can't read ClickHouse
+        return {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": False,
+                "last_line_at": None, "lines_24h": 0}
     if log_store.enabled():
-        last = log_store.select([("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], CLIENT_ID)[0]
-        n = log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")], CLIENT_ID, count=True)[1]
+        last = log_store.select([("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], cid)[0]
+        n = log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")], cid, count=True)[1]
     else:
         last = gr_get("activity_logs", [("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], token)
         url = f"{AUTH_URL}/rest/v1/activity_logs?" + urllib.parse.urlencode([("select", "id"), ("logged_at", f"gte.{since}")])
@@ -5009,7 +5017,7 @@ def log_status(token):
                                                                  "Accept-Profile": GR_SCHEMA, "Prefer": "count=exact"})
         with urllib.request.urlopen(req, timeout=20) as r:
             n = int((r.headers.get("Content-Range") or "*/0").rsplit("/", 1)[-1] or 0)
-    return {"source": CLIENT["logs"]["source"], "store": log_store.settings()["store"],
+    return {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": True,
             "last_line_at": last[0]["logged_at"] if last else None, "lines_24h": n}
 
 

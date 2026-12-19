@@ -1,6 +1,6 @@
 /* Setup — onboarding wizard for any client (root user only; the server checks every call).
    Steps: Company → Connect database → Scan review → People → Linked data → Consent & rights →
-   Purposes & retention → Logs → Review & activate. The draft is saved after every step
+   Purposes & retention → Logs → Pages & alerts → Dry run → Review & activate. The draft is saved after every step
    (PUT /api/setup/draft) and a refresh resumes it (GET /api/setup/state).
    The draft's entity map is version 2 (contract C6): one or more kinds of people, links that reach a person
    through up to 4 tables (suggested by POST /api/setup/paths), and a category for every personal column.
@@ -22,6 +22,8 @@ const Setup = (() => {
     { id: "consent", title: "Consent & rights", icon: "i-consent" },
     { id: "retention", title: "Purposes & retention", icon: "i-retention" },
     { id: "logs", title: "Logs", icon: "i-logs" },
+    { id: "pages", title: "Pages & alerts", icon: "i-breach" },
+    { id: "dryrun", title: "Dry run", icon: "i-gauge" },
     { id: "review", title: "Review & activate", icon: "i-key" },
   ];
   // [field name sent to the server, label, placeholder, input type]
@@ -55,11 +57,15 @@ const Setup = (() => {
     baseline: null, problems: [], activated: null, mockFixtures: {},
     paths: {},           // person id -> {key: "table.key|auth", paths: [...], error} from POST /api/setup/paths
     linksSet: new Set(), // people whose links were chosen already: their other suggestions start unticked
+    sampleText: "",      // log lines pasted on the Logs step: this page only
+    sample: null,        // the sample test's result
+    events: null,        // GET /api/setup/events
+    dry: null,           // POST /api/setup/dry-run result for the saved draft
   };
 
   /* ---------- API (real or mock) ---------- */
   async function loadFixtures() {
-    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "paths"]) {
+    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "paths", "events", "dry-run"]) {
       try {
         const r = await fetch(`setup-fixtures/${n}.json`, { cache: "no-store" });
         if (r.ok) S.mockFixtures[n] = await r.json();
@@ -138,7 +144,7 @@ const Setup = (() => {
 
   const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
 
-  async function saveDraft() {
+  async function saveDraft(resumeAt = Math.min(S.step + 1, STEPS.length - 1)) {
     const d = S.draft, em = d.entity_map;
     const people = em.people.map((p) => {
       const x = { ...p, columns: clean(p.columns) };
@@ -146,7 +152,7 @@ const Setup = (() => {
       if (x.erasure) { x.erasure = clean(x.erasure); if (!Object.keys(x.erasure).length) delete x.erasure; }
       return x;
     });
-    const res = await api("PUT", "/draft", { ...d, step: Math.min(S.step + 1, STEPS.length - 1), consent: clean(d.consent),   // resume on the next step
+    const res = await api("PUT", "/draft", { ...d, step: resumeAt, consent: clean(d.consent),   // resume on the next step
                                              entity_map: { ...em, config_version: 2, people } });
     S.baseline = res.baseline || null;
     S.problems = res.problems || [];
@@ -200,6 +206,8 @@ const Setup = (() => {
     if (id === "connect") renderDbFields($("dbKind").value);
     if (id === "scan" && !S.discover) runDiscover();
     if (id === "linked" && people().some(needsPaths)) loadPaths();
+    if (id === "pages" && !S.events) loadEvents();
+    if (id === "dryrun" && !S.dry && (S.conn || MOCK)) runDry();
   }
 
   function showError(msg) {
@@ -391,24 +399,90 @@ const Setup = (() => {
         </form>`,
 
     logs: () => {
-      const src = S.draft.client.logs.source;
-      return `<form id="logsForm" class="setup-fields">
+      const src = S.draft.client.logs.source, lm = S.draft.log_mapping;
+      const mapRows = Object.entries(lm.fields || {});
+      const lvlRows = Object.entries(lm.level_map || {});
+      const ours = (v) => `<select name="m_ours" aria-label="NigraniAI field">${LOG_FIELDS.map(([f, d]) => `<option value="${f}" ${v === f ? "selected" : ""}>${f}${d ? ` · ${esc(d)}` : ""}</option>`).join("")}</select>`;
+      const t = S.sample;
+      return `<form id="logsForm" class="setup-fields" autocomplete="off">
           <fieldset class="field"><legend>How do your application logs reach NigraniAI?</legend>
             <label class="radio"><input type="radio" name="log_source" value="log_service" ${src === "log_service" ? "checked" : ""}><span>Our apps send them to the NigraniAI log service</span></label>
-            <label class="radio"><input type="radio" name="log_source" value="guardrail_tables" ${src !== "log_service" ? "checked" : ""}><span>They are already in NigraniAI's log tables</span></label>
+            <label class="radio"><input type="radio" name="log_source" value="guardrail_tables" ${src !== "log_service" ? "checked" : ""}><span>They are already in NigraniAI's shared log tables (the ShopSmart demo only)</span></label>
+            <p class="muted">You can also go on without logs: the pages that need them say "waiting for logs" until lines arrive.</p>
           </fieldset>
-          <div id="logServiceOpts" ${src !== "log_service" ? "hidden" : ""}>
-            <p class="muted">Your apps send log lines to the log service's <code>POST /ingest</code> (port 8095 by default) with an API key, which the NigraniAI admin makes with <code>java -jar log-service.jar keygen &lt;client id&gt;</code> (see <code>log-service/README.md</code>).</p>
-            <label class="field"><span>Your field names → NigraniAI's (optional, JSON)</span>
-              <textarea name="field_mapping" placeholder='{"ts": "logged_at", "msg": "message"}' rows="4">${esc(JSON.stringify(S.draft.log_mapping.fields || {}, null, 2))}</textarea></label>
-            <label class="field"><span>Your level names → INFO / WARN / ERROR (optional, JSON)</span>
-              <textarea name="level_map" placeholder='{"warning": "WARN"}' rows="2">${esc(JSON.stringify(S.draft.log_mapping.level_map || {}, null, 2))}</textarea></label>
+          <div id="logServiceOpts" class="log-opts" ${src !== "log_service" ? "hidden" : ""}>
+            <section class="panel log-box"><h4>1 · Test a sample of your logs</h4>
+              <p class="muted">Paste a few lines from your app's logs, one JSON object per line. They stay in this page: nothing is sent or stored.</p>
+              <textarea name="sample" rows="5" spellcheck="false" placeholder='{"@timestamp":"2026-12-19T10:00:00Z","log.level":"info","service.name":"api","msg":"GET /orders 200"}'>${esc(S.sampleText || "")}</textarea>
+              <div class="log-btns"><button type="button" class="btn ghost sm" data-act="suggest-map">Suggest the mapping from the sample</button><button type="button" class="btn primary sm" data-act="test-sample">Test the sample</button></div>
+              ${t ? `<div class="sample-result ${t.rejected.length ? "warn" : "ok"}">
+                  <b>${t.accepted} of ${t.total} line${t.total === 1 ? "" : "s"} would be accepted.</b>
+                  ${t.rejected.length ? `<ul>${t.rejected.slice(0, 5).map((r) => `<li>Line ${r.line}: ${esc(r.reason)}</li>`).join("")}</ul>` : ""}
+                  ${t.first ? `<details ${t.rejected.length ? "" : "open"}><summary>The first line as NigraniAI stores it</summary><pre>${esc(JSON.stringify(t.first, null, 2))}</pre></details>` : ""}
+                  ${t.events.length ? `<p class="muted">Event names in the sample: ${t.events.map((e) => `<code>${esc(e)}</code>`).join(" ")}. You can use them on the next step.</p>` : ""}
+                  <p class="muted">A preview of the log service's own rules; run its <code>check</code> command on a bigger file before going live.</p>
+                </div>` : ""}
+            </section>
+            <section class="panel log-box"><h4>2 · Your field names → NigraniAI's</h4>
+              <p class="muted">Fields already named like NigraniAI's pass through; anything else is kept in <code>details</code>. Every line needs <b>logged_at, service, level, kind</b> and <b>message</b>, from the line or a default below.</p>
+              <div class="map-rows">${mapRows.map(([theirs, o], i) => `<div class="map-row" data-map="${i}"><input type="text" name="m_theirs" value="${esc(theirs)}" placeholder="their field, e.g. @timestamp" aria-label="Your field">${ours(o)}<button type="button" class="btn ghost sm" data-act="remove-map" data-i="${i}" aria-label="Remove">✕</button></div>`).join("")}</div>
+              <button type="button" class="btn ghost sm" data-act="add-map">+ Add a field</button>
+              <div class="grid-2 log-defaults">
+                <label><span>Default kind (when a line has none)</span><select name="d_kind"><option value="">None</option>${KINDS.map((k) => `<option ${lm.defaults?.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+                <label><span>Default service (when a line has none)</span><input type="text" name="d_service" value="${esc(lm.defaults?.service || "")}" maxlength="100" placeholder="e.g. website"></label>
+              </div>
+              <details ${lvlRows.length ? "open" : ""}><summary>Level names other than info, warning and error (optional)</summary>
+                <div class="map-rows">${lvlRows.map(([theirs, o], i) => `<div class="map-row" data-level="${i}"><input type="text" name="l_theirs" value="${esc(theirs)}" placeholder="their level, e.g. notice" aria-label="Your level"><select name="l_ours" aria-label="NigraniAI level">${["INFO", "WARN", "ERROR"].map((x) => `<option ${o === x ? "selected" : ""}>${x}</option>`).join("")}</select><button type="button" class="btn ghost sm" data-act="remove-level" data-i="${i}" aria-label="Remove">✕</button></div>`).join("")}</div>
+                <button type="button" class="btn ghost sm" data-act="add-level">+ Add a level name</button>
+              </details>
+            </section>
+            <section class="panel log-box"><h4>3 · Send the logs</h4>
+              <p>Your apps, or a log shipper such as Fluent Bit or Vector, send lines to the log service:</p>
+              <pre>POST https://&lt;your NigraniAI log service&gt;/ingest
+Authorization: Bearer &lt;API key&gt;
+Content-Type: application/x-ndjson</pre>
+              <p class="muted"><b>The API key:</b> your NigraniAI admin makes it for client <code>${esc(clientId())}</code> with <code>java -jar log-service.jar keygen ${esc(clientId())}</code> and gives it to you. The wizard can't hand it out yet.</p>
+            </section>
           </div>
-          <div class="field">
-            <button type="button" class="btn ghost" data-act="check-logs">Check logs are arriving</button>
-            <span id="logCheckResult" class="test-result" hidden></span>
-          </div>
+          <div class="log-btns"><button type="button" class="btn ghost sm" data-act="check-logs">Check logs are arriving</button><span id="logCheckResult" class="test-result" hidden></span></div>
         </form>`;
+    },
+
+    pages: () => {
+      const ev = S.events;
+      if (!ev) return `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Loading the alerts…</p></div>`;
+      const named = S.draft.events || {};
+      return `<form id="pagesForm" class="setup-fields" autocomplete="off">
+          <p class="muted">Two breach checks look for an event your apps log. Every app names these events differently, so tell NigraniAI what yours are called, exactly as they appear in the log's <code>event</code> field.
+            Leave one empty if your apps don't log it: that check stays off, and the Breach page says why.</p>
+          ${ev.events.map((e) => `<div class="panel event-card">
+              <label><span><b>${esc(e.text)}</b> <span class="muted">· used by ${esc(e.detectors.join(", ") || "no check")}</span></span>
+                <input type="text" name="ev_${esc(e.id)}" value="${esc(named[e.id] ?? e.name ?? "")}" maxlength="64" pattern="[A-Za-z0-9 :.+\\-_]*" list="sampleEvents" placeholder="e.g. ${esc(e.example)}"></label>
+            </div>`).join("") || `<p class="muted">No check needs an event name.</p>`}
+          <datalist id="sampleEvents">${(S.sample?.events || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+          <p class="muted">Names may use letters, digits, spaces and <code>: . + - _</code>. The next step, the dry run, shows which pages and checks will work.</p>
+        </form>`;
+    },
+
+    dryrun: () => {
+      const r = S.dry;
+      if (!S.conn && !MOCK) return `<div class="panel setup-error" role="alert">The dry run reads your database, and the connection is never saved. Go back to <b>Connect database</b> and test it again, then return here.</div>`;
+      if (!r || r.running) return `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Running every page's checks on your real data (a sample of ${DRY_SAMPLE} people)…</p></div>`;
+      if (r.error) return `<div class="panel setup-error" role="alert">${esc(r.error)}</div><p><button type="button" class="btn ghost" data-act="run-dry">Run again</button></p>`;
+      if (r.problems?.length) return `<section class="panel warn"><h3>Fix these first</h3><ul class="disc-list">${r.problems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>`;
+      const failed = r.checks.filter((c) => !c.ok);
+      const st = { full: ["ok", "Works fully"], limited: ["warn", "Limited"], unavailable: ["bad", "Not available"] };
+      const pages = (r.plan?.pages || []).filter((p) => !["iam", "usage", "account", "ai"].includes(p.id));
+      const offDet = (r.plan?.detectors || []).filter((d) => !d.on);
+      return `<div class="dry">
+          <section class="panel ${failed.length ? "warn" : "ok"}"><h3>${failed.length ? `${failed.length} of ${r.checks.length} checks failed` : `All ${r.checks.length} checks passed`}</h3>
+            <p class="muted">${failed.length ? "A failed check is a finding, not an error: the page it stands for will show it. Fix it in the database or in an earlier step, then run again." : "Every page can read what it needs. Only counts were kept; no personal data was stored."}</p>
+            <button type="button" class="btn ghost sm" data-act="run-dry">Run again</button></section>
+          <section class="panel"><h3>Checks on your data</h3><ul class="dry-list">${r.checks.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><span class="dry-mark">${c.ok ? "✓" : "✗"}</span><span>${esc(c.text)}</span><small>${esc(c.page === "all" ? "every page" : TITLE[c.page] || c.page)}</small></li>`).join("")}</ul></section>
+          <section class="panel"><h3>What each page will show</h3><ul class="dry-list">${pages.map((p) => { const [cls, txt] = st[p.state] || ["", p.state]; const why = (p.state === "unavailable" ? p.missing : p.off).map((m) => m.text).join(" · ");
+              return `<li class="${cls}"><span class="rt-pill ${cls}">${txt}</span><span><b>${esc(TITLE[p.id] || p.id)}</b>${why ? ` <span class="muted">· ${esc(why)}</span>` : ""}</span></li>`; }).join("")}</ul>
+            ${offDet.length ? `<p class="muted">Checks that will be off: ${offDet.map((d) => `<b>${esc(d.id)}</b> (${esc(d.missing.map((m) => m.text).join("; "))})`).join(" · ")}</p>` : `<p class="muted">Every breach check will run.</p>`}</section>
+        </div>`;
     },
 
     review: () => {
@@ -428,7 +502,10 @@ const Setup = (() => {
           <section class="panel"><h3>Purposes and retention</h3><p>${purposes().length} purposes, ${rules().length} retention rules.
             ${S.rulesFrom === "reference" ? `Starting rules: the ${esc(S.discover?.reference?.name || "reference")} setup, unchanged.` : S.rulesFrom === "template" ? `Starting rules: built from the ${esc(tpl()?.name || "")} template and your answers.` : ""}
             ${em.people.length > 1 ? `<br><span class="muted">Retention and consent rules follow ${esc(plural().toLowerCase())} for now; the other kinds of people and their links appear on the Data map.</span>` : ""}</p></section>
-          <section class="panel"><h3>Logs</h3><p>${d.client.logs.source === "log_service" ? "Sent to the log service" : "Already in NigraniAI's log tables"}</p></section>
+          <section class="panel"><h3>Logs</h3><p>${d.client.logs.source === "log_service" ? `Sent to the log service as client <code>${esc(clientId())}</code> · ${Object.keys(d.log_mapping.fields || {}).length} fields mapped` : "Already in NigraniAI's shared log tables"}</p></section>
+          <section class="panel"><h3>Alerts</h3><p>${(S.events?.events || Object.keys(d.events || {}).map((id) => ({ id, text: id }))).map((e) => `${esc(e.text)}: ${d.events?.[e.id] ? `<code>${esc(d.events[e.id])}</code>` : "<span class=\"muted\">not named, its check stays off</span>"}`).join("<br>") || "No event names needed"}</p></section>
+          ${S.dry?.checks ? `<section class="panel ${S.dry.ready ? "ok" : "warn"}"><h3>Dry run</h3><p>${S.dry.ready ? `All ${S.dry.checks.length} checks passed.` : `${S.dry.checks.filter((c) => !c.ok).length} of ${S.dry.checks.length} checks failed; the pages they stand for will show it.`}
+            ${(S.dry.plan?.pages || []).filter((p) => p.state !== "full").map((p) => `${esc(TITLE[p.id] || p.id)}: ${p.state === "limited" ? "limited" : "not available"}`).join(" · ")}</p></section>` : ""}
           <section class="panel ${issues.length ? "warn" : "ok"}"><h3>Checks</h3>${issues.length
             ? `<p>Fix these before activating:</p><ul class="disc-list">${issues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
             : "<p>✓ Every table and column exists, and nothing is weaker than the law requires.</p>"}</section>
@@ -518,6 +595,175 @@ const Setup = (() => {
       if (v("r_action")) base.action = v("r_action");
       return base;
     }) };
+  }
+
+  /* ---------- Logs: the log service's mapping, previewed in this page ---------- */
+  // NigraniAI's log fields (LogFormat.java), with a word on the required ones.
+  const LOG_FIELDS = [["logged_at", "when (required)"], ["service", "which app (required)"], ["level", "INFO / WARN / ERROR (required)"],
+    ["kind", "request, business, system… (required)"], ["message", "the text (required)"], ["event", "what happened, e.g. ORDER_PLACED"],
+    ["trace_id", ""], ["http_method", ""], ["route", ""], ["http_status", ""], ["duration_ms", ""], ["actor_type", "customer, staff, system, anonymous"],
+    ["actor_ref", "who did it"], ["data_category", ""], ["purpose", ""], ["consent_status", ""], ["severity", ""], ["risk_indicators", ""],
+    ["source_file", ""], ["line_no", ""], ["details", "kept as extra detail"]];
+  const KINDS = ["request", "business", "system", "error", "privacy", "security"];
+  const COLUMNS = new Set([...LOG_FIELDS.map(([f]) => f), "is_demo", "scenario"]);
+  const SERVER_OWNED = new Set(["id", "ingested_at", "pii_masked", "masked_pii_types", "processing_status"]);
+  const DRY_SAMPLE = 20;
+  const TITLE = { dashboard: "Dashboard", telemetry: "Log Telemetry", consent: "Consent & Purpose", datamap: "Data map", retention: "Retention",
+                  breach: "Breach Response", anomaly: "Anomaly detection", readiness: "DPDP readiness", evidence: "Evidence & audit" };
+  const clientId = () => String(S.draft.client.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63) || "<client id>";
+
+  // Remove and return the value at a field name: the literal key first, then a dotted nested path.
+  function take(o, path) {
+    if (Object.prototype.hasOwnProperty.call(o, path)) { const v = o[path]; delete o[path]; return v; }
+    if (!path.includes(".")) return undefined;
+    const parts = path.split("."); let cur = o;
+    for (const p of parts.slice(0, -1)) { if (!cur[p] || typeof cur[p] !== "object" || Array.isArray(cur[p])) return undefined; cur = cur[p]; }
+    const last = parts[parts.length - 1];
+    if (!(last in cur)) return undefined;
+    const v = cur[last]; delete cur[last];
+    return v;
+  }
+  function level(raw, lm) {
+    const s = String(raw).trim(), m = (lm || {})[s.toLowerCase()];
+    if (m) return m;
+    const u = s.toUpperCase();
+    if (["WARNING", "WARN"].includes(u)) return "WARN";
+    if (["ERR", "ERROR", "FATAL", "SEVERE", "CRITICAL", "CRIT", "ALERT", "EMERGENCY", "PANIC"].includes(u)) return "ERROR";
+    if (["INFO", "INFORMATION", "NOTICE", "DEBUG", "TRACE", "FINE", "FINER", "FINEST", "VERBOSE"].includes(u)) return "INFO";
+    return u;
+  }
+  function when(v, tz) {
+    if (typeof v === "number") return new Date(v > 1e12 ? v : v * 1000);
+    let s = String(v).trim().replace(",", ".");
+    if (/^\d{4}-\d\d-\d\d \d/.test(s)) s = s.replace(" ", "T");
+    if (/^\d{4}-\d\d-\d\dT[\d:.]+$/.test(s) && (!tz || tz === "UTC")) s += "Z";   // no zone: the mapping's timezone (UTC unless set)
+    return new Date(s);
+  }
+  // One line through the mapping and the main checks of LogMapper.map and LogValidator.finish.
+  function mapLine(input, lm) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return { reason: "not a JSON object" };
+    const rest = JSON.parse(JSON.stringify(input)), out = {}, details = {};
+    for (const [theirs, ours] of Object.entries(lm.fields || {})) {
+      const v = take(rest, theirs);
+      if (v === undefined || v === null) continue;
+      if (ours === "details") Object.assign(details, typeof v === "object" && !Array.isArray(v) ? v : { [theirs]: v });
+      else out[ours] = v;
+    }
+    for (const [k, v] of Object.entries(rest)) {
+      if (v === null) continue;
+      if (k === "details" && typeof v === "object") Object.assign(details, v);
+      else if (k === "id") details.client_log_id = v;
+      else if (COLUMNS.has(k) && !SERVER_OWNED.has(k)) { if (!(k in out)) out[k] = v; }
+      else if (!SERVER_OWNED.has(k)) details[k] = v;
+    }
+    for (const [k, v] of Object.entries(lm.defaults || {})) if (out[k] == null) out[k] = v;
+    for (const [k, m] of Object.entries(lm.value_map || {})) if (out[k] != null && typeof out[k] !== "object") out[k] = m[String(out[k]).toLowerCase()] ?? out[k];
+    if (out.level != null) out.level = level(out.level, lm.level_map);
+    if (out.kind != null) out.kind = String(out.kind).trim().toLowerCase();
+    for (const f of ["logged_at", "service", "level", "kind", "message"]) if (out[f] == null) return { reason: `missing required field '${f}'` };
+    const t = when(out.logged_at, lm.timezone);
+    if (isNaN(t)) return { reason: "logged_at is not a valid time" };
+    out.logged_at = t.toISOString();
+    if (!["INFO", "WARN", "ERROR"].includes(out.level)) return { reason: `level must be INFO, WARN or ERROR (got '${out.level}'); add it under level names` };
+    if (!KINDS.includes(out.kind)) return { reason: `kind must be one of ${KINDS.join(", ")} (got '${out.kind}')` };
+    if (!String(out.service).trim() || String(out.service).length > 100) return { reason: "service must be 1-100 characters" };
+    if (out.actor_type != null && !["customer", "system", "anonymous", "staff"].includes(out.actor_type)) return { reason: `actor_type must be customer, system, anonymous or staff (got '${out.actor_type}')` };
+    if (typeof out.message !== "string") out.message = JSON.stringify(out.message);
+    if (Object.keys(details).length) out.details = details;
+    return { out };
+  }
+  function parseSample(text) {
+    const lines = String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (lines.length === 1 && lines[0].startsWith("[")) { try { return JSON.parse(lines[0]).map((x) => ({ x })); } catch {} }
+    return lines.slice(0, 200).map((l) => { try { return { x: JSON.parse(l) }; } catch { return { bad: "not valid JSON" }; } });
+  }
+  function testSample(fromForm = true) {
+    if (fromForm) readLogForm();
+    const items = parseSample(S.sampleText);
+    if (!items.length) return showError("Paste at least one log line first.");
+    showError("");
+    const res = { total: items.length, accepted: 0, rejected: [], first: null, events: [] };
+    items.forEach((it, i) => {
+      const r = it.bad ? { reason: it.bad } : mapLine(it.x, S.draft.log_mapping);
+      if (r.reason) return res.rejected.push({ line: i + 1, reason: r.reason });
+      res.accepted++;
+      res.first ||= r.out;
+      if (r.out.event != null && !res.events.includes(String(r.out.event))) res.events.push(String(r.out.event));
+    });
+    res.events = res.events.slice(0, 30);
+    S.sample = res;
+    render();
+  }
+  // Mapping suggestions from the field names in the sample (common logger and shipper names).
+  const GUESS = [[/^(@?timestamp|time|ts|date|datetime|logged_?at|eventtime)$/i, "logged_at"], [/^(log\.)?(level|severity|loglevel|lvl)$/i, "level"],
+    [/^(service(\.name)?|app(_?name)?|application|component|logger(_name)?)$/i, "service"], [/^(msg|message|text|log)$/i, "message"],
+    [/^(event(\.(name|action))?|action|event_?type|event_?name)$/i, "event"], [/^(event\.category|category|type|kind)$/i, "kind"],
+    [/^(trace(\.|_)?id|traceid|request_?id|correlation_?id)$/i, "trace_id"], [/^(http\.)?(request\.)?method$/i, "http_method"],
+    [/^(url\.path|path|route|endpoint|uri)$/i, "route"], [/^(http\.(response\.)?status(_code)?|status(_?code)?)$/i, "http_status"],
+    [/^(duration(_?ms)?|latency(_?ms)?|response_?time|elapsed(_?ms)?)$/i, "duration_ms"], [/^(user(\.|_)?id|actor(_?id)?|customer_?id|uid)$/i, "actor_ref"]];
+  function suggestMapping() {
+    readLogForm();
+    const items = parseSample(S.sampleText).filter((x) => x.x && typeof x.x === "object");
+    if (!items.length) return showError("Paste a few JSON log lines first.");
+    showError("");
+    const keys = new Set();
+    const walk = (o, pre) => Object.entries(o).forEach(([k, v]) => { const p = pre ? `${pre}.${k}` : k; if (v && typeof v === "object" && !Array.isArray(v) && !pre) walk(v, p); keys.add(p); });
+    items.slice(0, 50).forEach((it) => walk(it.x, ""));
+    const fields = { ...(S.draft.log_mapping.fields || {}) }, taken = new Set(Object.values(fields));
+    // Many loggers write the log level as "severity", which is also NigraniAI's own (info … critical) field.
+    const levelish = (v) => /^(trace|debug|info(rmation)?|notice|warn(ing)?|err(or)?|fatal|critical|crit|severe|alert|emergency|panic|verbose)$/i.test(String(v ?? ""));
+    if (!keys.has("level") && !taken.has("level") && keys.has("severity") && !fields.severity
+        && items.some((it) => levelish(it.x.severity) && !/^(info|critical)$/i.test(it.x.severity))) {   // "warning", "error"… are levels, not severities
+      fields.severity = "level"; taken.add("level");
+    }
+    for (const k of keys) {
+      if (COLUMNS.has(k) || fields[k]) continue;                 // already NigraniAI's name, or mapped
+      const g = GUESS.find(([rx]) => rx.test(k));
+      if (g && !taken.has(g[1]) && !keys.has(g[1])) { fields[k] = g[1]; taken.add(g[1]); }
+    }
+    S.draft.log_mapping.fields = fields;
+    if (!S.draft.log_mapping.defaults?.kind && !taken.has("kind") && !keys.has("kind")) S.draft.log_mapping.defaults = { ...S.draft.log_mapping.defaults, kind: "system" };
+    testSample(false);                             // the form still shows the old mapping: don't read it back
+    toast(`${Object.keys(fields).length} fields mapped`, true);
+  }
+  // The Logs step as typed.
+  function readLogForm() {
+    const f = $("logsForm");
+    if (!f) return;
+    const src = f.querySelector('[name="log_source"]:checked')?.value || "guardrail_tables";
+    S.draft.client.logs = { source: src };
+    S.sampleText = f.querySelector('[name="sample"]')?.value ?? S.sampleText;
+    const lm = S.draft.log_mapping, fields = {}, levels = {};
+    f.querySelectorAll("[data-map]").forEach((r) => { const t = r.querySelector('[name="m_theirs"]').value.trim(); if (t) fields[t] = r.querySelector('[name="m_ours"]').value; });
+    f.querySelectorAll("[data-level]").forEach((r) => { const t = r.querySelector('[name="l_theirs"]').value.trim().toLowerCase(); if (t) levels[t] = r.querySelector('[name="l_ours"]').value; });
+    const defaults = { ...(lm.defaults || {}) };
+    const dk = f.querySelector('[name="d_kind"]')?.value, ds = f.querySelector('[name="d_service"]')?.value.trim();
+    if (dk) defaults.kind = dk; else delete defaults.kind;
+    if (ds) defaults.service = ds; else delete defaults.service;
+    S.draft.log_mapping = { ...lm, fields, level_map: levels, defaults };
+  }
+
+  /* ---------- Pages & alerts, Dry run ---------- */
+  async function loadEvents() {
+    try { S.events = await api("GET", "/events"); }
+    catch (e) { S.events = { events: [] }; showError(e.message); }
+    if (STEPS[S.step].id === "pages") render();
+  }
+  function readEvents() {
+    const f = $("pagesForm");
+    if (!f) return true;
+    if (!f.checkValidity()) { f.reportValidity(); return false; }
+    const ev = {};
+    for (const e of S.events?.events || []) ev[e.id] = (f.querySelector(`[name="ev_${e.id}"]`)?.value || "").trim();
+    S.draft.events = ev;
+    return true;
+  }
+  async function runDry() {
+    S.dry = { running: true };
+    render();
+    try { S.dry = await api("POST", "/dry-run", S.conn || {}); }
+    catch (e) { S.dry = { error: e.message }; }
+    if (STEPS[S.step].id === "dryrun") render();
   }
 
   /* ---------- Scan review: a category for every personal column ---------- */
@@ -737,6 +983,7 @@ const Setup = (() => {
     em.personal_data = old.personal_data;
     S.draft.entity_map = em;
     S.draft.consent = { ...ref.consent };
+    if (ref.events) S.draft.events = { ...ref.events, ...clean(S.draft.events) };   // the reference's event names, unless named already
     if (ref.log_mapping) { const lm = { ...ref.log_mapping }; delete lm.config_version; S.draft.log_mapping = lm; }
     delete S.paths[em.people[0].id];
     S.linksSet.add(em.people[0].id);                                   // its links are chosen: other suggestions start unticked
@@ -802,14 +1049,16 @@ const Setup = (() => {
       if (!formData("retentionForm")) return false;
       readRetention();
     } else if (id === "logs") {
-      const f = formData("logsForm"); if (!f) return false;
-      d.client.logs = { source: f.log_source };
-      if (f.log_source === "log_service") {
-        try {
-          d.log_mapping = { ...d.log_mapping, fields: JSON.parse(f.field_mapping || "{}"), level_map: JSON.parse(f.level_map || "{}") };
-        } catch { showError('The mappings must be valid JSON, e.g. {"ts": "logged_at"}.'); return false; }
-      }
+      if (!formData("logsForm")) return false;
+      readLogForm();
+    } else if (id === "pages") {
+      if (!readEvents()) return false;
+    } else if (id === "dryrun") {
+      const r = S.dry;
+      if (!r || r.running) { showError("Wait for the dry run to finish."); return false; }
+      if (r.error || r.problems?.length) { showError("The dry run couldn't check your data: fix what it says first."); return false; }
     }
+    if (id !== "dryrun") S.dry = null;          // the draft changed: run the dry run again
     await saveDraft();
     return true;
   }
@@ -833,6 +1082,8 @@ const Setup = (() => {
     if (id === "retention") readRetention();
     if (id === "people") readPeople(false);
     if (id === "linked") readLinks();
+    if (id === "logs") readLogForm();
+    if (id === "pages" && $("pagesForm")) { const ev = {}; for (const e of S.events?.events || []) ev[e.id] = ($("pagesForm").querySelector(`[name="ev_${e.id}"]`)?.value || "").trim(); S.draft.events = ev; }
   }
   const pathsKey = (p) => `${p.table}.${p.key}|${p.auth_link ? `${p.auth_link.table}.${p.auth_link.id}` : ""}`;
   const needsPaths = (p) => p.table && (!S.paths[p.id] || (!S.paths[p.id].loading && S.paths[p.id].key !== pathsKey(p)));
@@ -892,12 +1143,16 @@ const Setup = (() => {
     setBusy(true);
     showError("");
     try {
+      readLogForm();
+      await saveDraft(S.step);                   // the server answers for the log source chosen here
       const res = await api("GET", "/log-status");
       const el = $("logCheckResult");
       el.hidden = false;
       el.className = `test-result ${res.lines_24h ? "ok" : "bad"}`;
-      el.textContent = res.lines_24h ? `✓ ${res.lines_24h} lines in the last 24 hours; newest ${res.last_line_at}.`
-        : `No lines in the last 24 hours${res.last_line_at ? ` (newest ${res.last_line_at})` : ""}.`;
+      const at = res.last_line_at ? new Date(res.last_line_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "";
+      el.textContent = res.readable === false ? `This copy of NigraniAI can't read the log service's store yet, so lines for ${res.client_id || clientId()} can't be counted here. They will show on the dashboard once it is set up (LOG_STORE=clickhouse).`
+        : res.lines_24h ? `✓ ${res.lines_24h.toLocaleString("en-IN")} lines in the last 24 hours; newest ${at}.`
+        : `No lines in the last 24 hours${at ? ` (newest ${at})` : ""}. That's expected until your apps send with their API key.`;
     } catch (e) { showError(e.message); }
     finally { setBusy(false); }
   }
@@ -959,6 +1214,18 @@ const Setup = (() => {
         return render();
       }
       if (act === "check-logs") return checkLogs();
+      if (act === "test-sample") return testSample(true);
+      if (act === "suggest-map") return suggestMapping();
+      if (act === "run-dry") return runDry();
+      if (["add-map", "remove-map", "add-level", "remove-level"].includes(act)) {
+        readLogForm();                                     // keep what was typed
+        const lm = S.draft.log_mapping;
+        if (act === "add-map") lm.fields = { ...lm.fields, "": "message" };
+        if (act === "remove-map") lm.fields = Object.fromEntries(Object.entries(lm.fields).filter((_, j) => j !== i));
+        if (act === "add-level") lm.level_map = { ...lm.level_map, "": "INFO" };
+        if (act === "remove-level") lm.level_map = Object.fromEntries(Object.entries(lm.level_map).filter((_, j) => j !== i));
+        return render();
+      }
       if (["add-purpose", "remove-purpose", "add-rule", "remove-rule"].includes(act)) {
         readRetention();                                   // keep what was typed
         if (act === "add-purpose") S.draft.policy.purposes.push({ name: "", description: "", legal_basis: "consent", consent_type: "notice", data_categories: [] });
