@@ -74,7 +74,8 @@ class ClientConfig(unittest.TestCase):
         self.assertEqual(cfg["entity_map"]["erasure"]["marketing_column"], None)
         self.assertEqual(cfg["log_mapping"]["fields"], {}, "log-mapping.json is optional")
         self.assertEqual(cc.public_profile(cfg), {"name": "CityClinic", "industry": "healthcare", "template": "healthcare",
-                                                  "principal_label": {"singular": "Patient", "plural": "Patients"}})
+                                                  "principal_label": {"singular": "Patient", "plural": "Patients"},
+                                                  "entity_types": [], "pages": {"enabled": [], "alerts": []}})
 
     def test_missing_key_names_file_and_key(self):
         c = copy.deepcopy(CLIENT)

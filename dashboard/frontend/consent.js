@@ -19,6 +19,8 @@ const Consent = (() => {
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const joinList = (a) => (a.length <= 1 ? a[0] || "" : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
   const singular = (name) => (/ses$/i.test(name) ? name.slice(0, -2) : /s$/i.test(name) ? name.slice(0, -1) : name);
+  // Use global Term function from app.js for dynamic entity labels
+  const term = (form, opts = {}) => (window.Term ? window.Term(form, opts) : (form === "singular" ? "Customer" : "Customers"));
   const fmt = (o) => new Intl.DateTimeFormat("en-IN", { timeZone: IST, ...o });
   const F_DT = fmt({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
   const F_TIME = fmt({ hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
@@ -780,7 +782,7 @@ const Consent = (() => {
       </div>
       <div class="cp-stats">
         ${stat(isDrift ? "Differences" : "Events affected", num(items.length))}
-        ${i.customers.length ? stat("Customers", i.customers.length <= 5 ? i.customers.map((x) => "#" + x).join(", ") : `${i.customers.slice(0, 3).map((x) => "#" + x).join(", ")} and ${num(i.customers.length - 3)} more`) : ""}
+        ${i.customers.length ? stat(term("plural"), i.customers.length <= 5 ? i.customers.map((x) => "#" + x).join(", ") : `${i.customers.slice(0, 3).map((x) => "#" + x).join(", ")} and ${num(i.customers.length - 3)} more`) : ""}
         ${i.first ? stat(i.first === i.last ? "When" : "Between", i.first === i.last ? ist(i.first) : `${istShort(i.first)} – ${istShort(i.last)}`) : ""}
       </div>
       <div class="cp-whywhat">
@@ -1172,7 +1174,7 @@ const Consent = (() => {
   /* ---------------- CSV export ---------------- */
   function downloadCsv(name, items) {
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = ["Time (IST)", "Customer", "Event", "Purpose", "Rule", "Severity", "DPDP reference", "Detail"];
+    const head = ["Time (IST)", term("singular"), "Event", "Purpose", "Rule", "Severity", "DPDP reference", "Detail"];
     const lines = items.map((f) => [f.at ? ist(f.at) : "", f.principal ?? "", f.event ? `${singular(f.event.activity.name)} #${f.event.rowId}` : f.table || "", f.event ? purposeName(f.purpose) : "", `${f.rule} ${f.ruleName}`, f.severity, f.dpdp, f.detail].map(q).join(","));
     const blob = new Blob([[head.map(q).join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });

@@ -24,6 +24,12 @@ const LogStore = (() => {
 let session = null, currentView = "dashboard", firstShow = true;
 // Effective permissions from consent_service (/api/me): {email, root, allowed: [actions]}. Deny by default.
 let ME = null;
+// Mock mode detection (from ?mock=setup URL param)
+const MOCK = new URLSearchParams(location.search).get("mock") === "setup";
+// In mock mode, provide a demo root user so all nav items are visible for testing
+if (MOCK) {
+  ME = { email: "demo@nigrani.ai", root: true, allowed: [], client: { name: "Demo Client", id: "demo" }, catalog: [] };
+}
 const can = (action) => !!ME && (ME.root || ME.allowed.includes(action));
 // The action each section needs before it appears in the navigation.
 const VIEW_ACTION = { dashboard: "dashboard:View", telemetry: "telemetry:ReadLogs", consent: "consent:ReadFindings", retention: "retention:ReadSchedule", breach: "breach:ReadSignals", anomaly: "breach:ReadSignals", ai: "ai:Ask", iam: null, usage: null, readiness: null, evidence: null, datamap: "datamap:Read", account: null, setup: "setup:Read" };
@@ -38,12 +44,15 @@ async function loadClient() {
                                                   signal: AbortSignal.timeout(3000) });   // a slow server never holds the page
     if (r.ok) CLIENT = await r.json();
   } catch {}
-  CLIENT ||= { name: "ShopSmart", principal_label: { singular: "Customer", plural: "Customers" } };
+  CLIENT ||= { name: "NigraniAI", principal_label: { singular: "Customer", plural: "Customers" } };
 }
 function term(form, opts = {}) { // "singular" | "plural"
   const w = CLIENT?.principal_label?.[form] || (form === "singular" ? "Customer" : "Customers");
   return opts.lower ? w.toLowerCase() : w;
 }
+// Expose globally for other modules
+window.Term = term;
+window.getClient = () => CLIENT;
 // The DPDP baseline (/api/dpdp-baseline): what the law fixes in each rule set. Consent, Retention, Breach and
 // Anomaly lock those items: they stay on, keep their legal reference, and can be made stricter but not weaker.
 // The server enforces the same limits on every save.
@@ -222,7 +231,7 @@ function billingBanner() {
   el.innerHTML = `<span><b>${bl.restricted ? "Free-plan limits apply:" : "Invoice overdue:"}</b> ₹${Number(bl.amount_due).toLocaleString("en-IN")} unpaid.${bl.restricted ? " Pay to restore your plan; monitoring keeps running." : bl.limit_on ? ` Free-plan limits from ${new Date(bl.limit_on).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} if unpaid.` : ""}</span><button class="link" onclick="Usage.openBilling()">Pay now</button>`;
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function show(view, opts = {}) {
+async function show(view, opts = {}) {
   if (CLIENT?.setup_required && view !== "setup" && view !== "account") view = "setup";
   if (ME && VIEW_ACTION[view] && !can(VIEW_ACTION[view])) view = firstAllowed();
   currentView = view;
@@ -252,6 +261,11 @@ function show(view, opts = {}) {
   else if (view === "evidence") Evidence.show();
   else if (view === "datamap") DataMap.show();
   else if (view === "setup") Setup.show();
+
+  // Apply page availability states (Full / Limited / Not Available Yet)
+  if (typeof PageAvailability !== "undefined" && view !== "setup" && view !== "account") {
+    try { await PageAvailability.applyStates(); } catch {}
+  }
 }
 document.querySelectorAll("#nav button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
 window.addEventListener("popstate", () => {

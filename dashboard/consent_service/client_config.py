@@ -113,6 +113,16 @@ def _client(f: _File) -> dict:
                        "env_prefix": f.text(db, "env_prefix", "database.", pattern=re.compile(r"^[A-Z][A-Z0-9_]{0,30}_$"))}
     logs = f.obj(d, "logs", "", required=False) or {}
     out["logs"] = {"source": f.text(logs, "source", "logs.", required=False, choices=LOG_SOURCES) or "guardrail_tables"}
+    # Pages & alerts configuration (optional, for page availability feature)
+    pages = f.obj(d, "pages", "", required=False) or {}
+    out["pages"] = {
+        "enabled": [p for p in (pages.get("enabled") or []) if isinstance(p, str)],
+        "alerts": [a for a in (pages.get("alerts") or []) if isinstance(a, dict)]
+    }
+    # Also load entity_types if present
+    et = d.get("entity_types")
+    if isinstance(et, list):
+        out["entity_types"] = [e for e in et if isinstance(e, dict) and e.get("type") and e.get("singular") and e.get("plural")]
     return out
 
 
@@ -223,7 +233,8 @@ def setup_placeholder() -> dict:
     return {"dir": str(client_dir()), "setup_required": True,
             "client": {"config_version": VERSION, "client_id": "setup", "name": "", "industry": "", "template": "ecommerce",
                        "description": "", "principal_label": {"singular": "Customer", "plural": "Customers"},
-                       "database": {"kind": "supabase", "env_prefix": "SHOP_"}, "logs": {"source": "guardrail_tables"}},
+                       "database": {"kind": "supabase", "env_prefix": "SHOP_"}, "logs": {"source": "guardrail_tables"},
+                       "pages": {"enabled": [], "alerts": []}, "entity_types": []},
             "entity_map": {"config_version": VERSION, "principal": {"table": "", "id": "id"}, "erasure": {}, "linked": [],
                            "sessions": None, "activity_signals": []},
             "log_mapping": {"config_version": VERSION, "fields": {}, "defaults": {}, "level_map": {}}}
@@ -233,7 +244,9 @@ def public_profile(cfg: dict) -> dict:
     """What GET /api/client returns: safe for any signed-in user (no table names, no database settings)."""
     c = cfg["client"]
     out = {"name": c["name"], "industry": c["industry"], "template": c["template"],
-           "principal_label": dict(c["principal_label"])}
+           "principal_label": dict(c["principal_label"]),
+           "pages": c.get("pages", {"enabled": [], "alerts": []}),
+           "entity_types": c.get("entity_types", [])}
     if cfg.get("setup_required"):
         out["setup_required"] = True
     return out
