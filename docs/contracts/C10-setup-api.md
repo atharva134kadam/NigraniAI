@@ -18,9 +18,9 @@ Errors are `400 {"error": "<plain sentence>"}`. Passwords and keys never appear 
 | any | `GET /api/setup/state` | | The saved draft, the last scan (names only) and `done` |
 | 1 | `GET /api/setup/templates` | | The industry templates |
 | 2 | `POST /api/setup/test-db` | connection | `{ok, read_only, problems[], read_only_sql?}` |
-| 3 | `POST /api/setup/discover` | connection + `template` | Tables, personal columns, links, people-table candidates, `reference` |
+| 3 | `POST /api/setup/discover` | connection + `template` | Tables, personal columns, links, people-table candidates, `reference` (when it matches: its entity map, consent columns, log mapping and `events`, the names its D5/D7 match) |
 | 5 | `POST /api/setup/paths` | `{table, key, auth_link?}` | **New.** Suggested link paths to that kind of person |
-| 8 | `GET /api/setup/log-status` | | Whether log lines are arriving |
+| 8 | `GET /api/setup/log-status` | | Whether log lines are arriving: `{source, client_id, readable, last_line_at, lines_24h}`. In setup mode it answers for the draft's client and log source; `readable: false` when the lines go to the log service but this copy has no ClickHouse store |
 | 9 | `GET /api/setup/events` | | **New.** The events detectors watch (see C7) |
 | every | `PUT /api/setup/draft` | the draft | `{saved, problems[], baseline: {ok, issues[]}, rules_from}` |
 | 10 | `POST /api/setup/dry-run` | connection | **New.** Every page's reads on the real data, and the page plan |

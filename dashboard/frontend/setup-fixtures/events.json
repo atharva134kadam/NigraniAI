@@ -1,0 +1,22 @@
+{
+ "events": [
+  {
+   "id": "list_viewed",
+   "text": "A staff member opened the full list of people at once",
+   "example": "CUSTOMER_LIST_VIEWED",
+   "name": "",
+   "detectors": [
+    "D5"
+   ]
+  },
+  {
+   "id": "retention_job_failed",
+   "text": "An erasure or retention job failed",
+   "example": "retention_sweep_failed",
+   "name": "",
+   "detectors": [
+    "D7"
+   ]
+  }
+ ]
+}
