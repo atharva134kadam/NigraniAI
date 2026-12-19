@@ -38,12 +38,15 @@ async function loadClient() {
                                                   signal: AbortSignal.timeout(3000) });   // a slow server never holds the page
     if (r.ok) CLIENT = await r.json();
   } catch {}
-  CLIENT ||= { name: "ShopSmart", principal_label: { singular: "Customer", plural: "Customers" } };
+  CLIENT ||= { name: "NigraniAI", principal_label: { singular: "Customer", plural: "Customers" } };
 }
 function term(form, opts = {}) { // "singular" | "plural"
   const w = CLIENT?.principal_label?.[form] || (form === "singular" ? "Customer" : "Customers");
   return opts.lower ? w.toLowerCase() : w;
 }
+// Shared with the page modules (Breach, Consent, Retention) so they use the client's own words.
+window.Term = term;
+window.getClient = () => CLIENT;
 // The DPDP baseline (/api/dpdp-baseline): what the law fixes in each rule set. Consent, Retention, Breach and
 // Anomaly lock those items: they stay on, keep their legal reference, and can be made stricter but not weaker.
 // The server enforces the same limits on every save.

@@ -2395,3 +2395,9 @@ body.setup-mode #nav [data-view]:not([data-view="setup"]){display:none}
 .setup-fields .radio input{width:16px;height:16px;flex:none;margin:0;padding:0}
 .setup-fields fieldset{border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin:0}
 .setup-fields fieldset legend{padding:0 6px;font-size:13px;font-weight:600}
+
+/* Skip link for keyboard users */
+.skip-link{position:absolute;top:-100%;left:50%;transform:translateX(-50%);padding:12px 24px;background:var(--primary);color:var(--on-primary);border-radius:8px;z-index:100;font-weight:500}
+.skip-link:focus{top:10px}
+/* Reduced motion */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
