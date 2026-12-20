@@ -11,9 +11,10 @@ import java.util.Properties;
 /**
  * java -jar target/log-service.jar &lt;command&gt;
  * <pre>
- *   all                   receiver + writer in one process (simplest on a laptop)
+ *   all                   receiver + writer (+ Supabase pullers) in one process (simplest on a laptop)
  *   receiver              only the HTTP front door (POST /ingest, GET /health)
  *   writer                only Kafka → local files
+ *   puller                only the Supabase log pullers (clients with a "supabase" block in clients.json)
  *   keygen &lt;client_id&gt;    print a new API key and the line for config/clients.json
  *   check &lt;mapping&gt; &lt;file&gt;  try a client's mapping on a log file (no Kafka needed): what passes, what is rejected, what is masked
  *   archive [--dry-run] [--client ID]   move logs older than NIGRANI_HOT_DAYS from ClickHouse to archive files now
@@ -38,14 +39,21 @@ public final class Main {
             case "archive" -> System.exit(archiveNow(cfg, args));
             case "receiver" -> runReceiver(cfg);
             case "writer" -> runWriter(cfg, true);
+            case "puller" -> {
+                if (runPullers(cfg) == 0) {
+                    System.err.println("no client in " + cfg.clientsFile() + " has a \"supabase\" block with its token set");
+                    System.exit(2);
+                }
+            }
             case "all" -> {
                 Writer w = runWriter(cfg, false);
                 runReceiver(cfg);
+                runPullers(cfg);
                 LOG.info("writer running alongside the receiver");
                 Runtime.getRuntime().addShutdownHook(new Thread(w::stop));
             }
             default -> {
-                System.err.println("usage: java -jar target/log-service.jar [all|receiver|writer|keygen <client_id>|check <mapping> <file>|archive [--dry-run] [--client ID]]");
+                System.err.println("usage: java -jar target/log-service.jar [all|receiver|writer|puller|keygen <client_id>|check <mapping> <file>|archive [--dry-run] [--client ID]]");
                 System.exit(2);
             }
         }
@@ -114,6 +122,44 @@ public final class Main {
         Receiver r = new Receiver(cfg, clients).start();
         Runtime.getRuntime().addShutdownHook(new Thread(r::close));
         LOG.info("receiver listening on http://localhost:{}  (POST /ingest, GET /health) → Kafka {} topic {}", cfg.port(), cfg.kafka(), cfg.topic());
+    }
+
+    /**
+     * One Supabase log puller per client with a "supabase" block, on its own thread. Its token comes from the
+     * environment variable the block names; a client whose variable is empty is skipped with a warning.
+     * NIGRANI_SUPABASE_API (default https://api.supabase.com) and NIGRANI_STATE_DIR (default data/state).
+     */
+    private static int runPullers(Config cfg) throws Exception {
+        ClientRegistry clients = ClientRegistry.load(cfg.clientsFile());
+        String apiBase = env("NIGRANI_SUPABASE_API", "https://api.supabase.com");
+        java.nio.file.Path stateDir = java.nio.file.Path.of(env("NIGRANI_STATE_DIR", "data/state"));
+        IngestService ingest = null;
+        int started = 0;
+        for (ClientRegistry.Client c : clients.all()) {
+            if (c.supabase == null) continue;
+            String token = env(c.supabase.tokenEnv(), "");
+            if (token.isEmpty()) {
+                LOG.warn("supabase {}: {} is not set, so its Supabase logs are not fetched", c.id, c.supabase.tokenEnv());
+                continue;
+            }
+            if (ingest == null) {
+                Topics.ensure(cfg);
+                ingest = new IngestService(Receiver.producer(cfg.kafka()), cfg.topic());
+            }
+            SupabasePuller p = new SupabasePuller(c.id, c.supabase, token, new SupabaseLogs(apiBase), ingest, stateDir, java.time.Clock.systemUTC());
+            Thread t = new Thread(p, "supabase-" + c.id);
+            t.setDaemon(false);
+            t.start();
+            Runtime.getRuntime().addShutdownHook(new Thread(p::stop));
+            LOG.info("supabase {}: fetching {} logs of project {} every {} s", c.id, c.supabase.kinds(), c.supabase.projectRef(), c.supabase.everySeconds());
+            started++;
+        }
+        return started;
+    }
+
+    private static String env(String name, String fallback) {
+        String v = System.getenv(name);
+        return v == null || v.isBlank() ? fallback : v.trim();
     }
 
     private static Writer runWriter(Config cfg, boolean block) throws Exception {

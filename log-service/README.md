@@ -176,6 +176,38 @@ Reads `guardrail.activity_logs` (never writes to Supabase) and copies it into Cl
 skipping rows already there; progress is kept in `data/import-<client>.json`. ShopSmart's 44,935 lines took
 52 seconds. `--follow` bridges the time until the client's apps send to `/ingest` themselves.
 
+### Fetch a client's Supabase logs (no change on their side)
+
+For a client on Supabase, the log service can fetch the project's own logs itself, every minute: **API**
+requests (`supabase_api`), **Auth** events (`supabase_auth`) and **Postgres** logs (`supabase_postgres`:
+errors, slow statements, logins by the client's own roles, and pgAudit records if pgAudit is on). See
+[contract C9](../docs/contracts/C9-database-activity.md).
+
+1. The client makes a **Supabase access token** (Account → Access Tokens) that only has their project and
+   **Logs: read only**. Nothing else is needed: no service key, no database password.
+2. Put the token in the log service's environment, never in a file in git:
+   `NIGRANI_SUPABASE_TOKEN_HOTEL=sbp_…`
+3. Add a `supabase` block to the client in `config/clients.json`:
+
+```json
+{ "client_id": "hotel", "key_sha256": "…", "rate_limit_per_sec": 2000,
+  "supabase": { "project_ref": "abcdefghijklmnopqrst", "token_env": "NIGRANI_SUPABASE_TOKEN_HOTEL",
+                "logs": ["api", "auth", "postgres"], "every_seconds": 60, "backfill_hours": 1 } }
+```
+
+`all` (or `puller` on its own) then starts one puller per such client.
+- **Only needed fields:** each query names exactly the fields NigraniAI uses. Emails, IP addresses,
+  countries and user agents are never fetched. Anything personal left in a message (an email in an Auth
+  message, a value in a Postgres error) is masked as usual, and values in SQL become `?`.
+- **Nothing missed:** a bookmark per kind of log is kept in `data/state/supabase-<client>.json`. It is saved
+  only after Kafka has the lines, and each fetch re-reads the 2 minutes before it for lines Supabase records
+  late. After a stop it catches up 24 hours per query. Supabase keeps 1 day of logs on Free and 7 on Pro, so
+  a longer stop loses the oldest ones (the log says so).
+- **Nothing doubled:** each line's id is made from Supabase's own id, so a line fetched twice is stored once.
+- **Errors:** a refused token is logged once and retried every 15 minutes (the token is never logged). A
+  rate limit waits for the time Supabase asks. Other errors are retried with a growing wait, up to 10 minutes.
+- **Dropped lines:** routine Supabase housekeeping (checkpoints, Supabase's own roles connecting) is dropped.
+
 ## 7. Archive: logs older than 90 days
 
 The writer moves logs older than 90 days out of ClickHouse once a day (a minute after it starts, then every
@@ -240,6 +272,9 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `NIGRANI_ARCHIVE_DIR` | `data/archive` | where archive files go (ClickHouse reads `data/archive` for searches) |
 | `NIGRANI_HOT_DAYS` | `90` | logs older than this move from ClickHouse to the archive |
 | `NIGRANI_ARCHIVE_KEEP_DAYS` | `400` | archive files older than this are removed (at least 365) |
+| `NIGRANI_STATE_DIR` | `data/state` | the Supabase pullers' bookmarks |
+| `NIGRANI_SUPABASE_API` | `https://api.supabase.com` | Supabase Management API address |
+| the client's `token_env` | | that client's Supabase access token (Logs: read only) |
 
 ## 9. Code map
 
@@ -252,6 +287,9 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `LogValidator.java` | checks a line, masks it, fills server fields, puts columns in table order |
 | `DbValidator.java`, `DbLogFormat.java` | the same for database activity (`kind: "db"`, contract C9) |
 | `SqlTemplate.java` | replaces every value in a SQL statement with `?`; the fingerprint |
+| `PgAudit.java` | reads a pgAudit record into a database-activity line (schema changes too) |
+| `SupabaseLogs.java` | the Supabase logs API: the query for each kind of log, rows → lines |
+| `SupabasePuller.java` | one client's Supabase logs every minute: bookmark, overlap, paging, retries |
 | `PiiMasker.java` | finds and masks personal data (port of `dashboard/consent_service/pii_engine.py`) |
 | `Writer.java` | Kafka → sink in batches; commits offsets only after the sink stored them |
 | `Sink.java` | where rows go |
@@ -262,13 +300,15 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `Topics.java` | creates the topic with its 7-day / 1 GB limit |
 | `Check.java` | the `check` dry run |
 
-Tests: `mvn test` (49 tests: masking, mapping, validation, database activity, SQL templates, keys, file sink,
-writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
+Tests: `mvn test` (65 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
 lines, crashes, half-written files, removal after 400 days, test lines after 1 day).
 
 ## Not done yet
 
+- **Supabase puller on a real project:** built and tested against a fake of the documented logs API; the
+  first run with a real token still has to confirm the field names and time format.
 - **Archive to S3:** the archive is a local folder today (section 7).
 - **Raw database lines:** `?format=pgaudit`, `mysql_audit`, `postgres_log`, `mysql_log` (contract C9) come with the shipper configs; JSON `kind: "db"` lines work now.
 - **Load test** (2,000 lines/s for 10 min), a `/metrics` endpoint, and Fluent Bit / OpenTelemetry examples.
