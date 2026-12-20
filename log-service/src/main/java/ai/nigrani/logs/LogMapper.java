@@ -66,12 +66,12 @@ public final class LogMapper {
         Map<String, String> fields = new LinkedHashMap<>();
         cfg.path("fields").fields().forEachRemaining(e -> {
             String ours = e.getValue().asText();
-            if (!LogFormat.COLUMNS.contains(ours)) throw new IllegalArgumentException(source + ": fields." + e.getKey() + " maps to unknown field '" + ours + "'");
+            if (!DbLogFormat.ALL_FIELDS.contains(ours)) throw new IllegalArgumentException(source + ": fields." + e.getKey() + " maps to unknown field '" + ours + "'");
             fields.put(e.getKey(), ours);
         });
         Map<String, JsonNode> defaults = new LinkedHashMap<>();
         cfg.path("defaults").fields().forEachRemaining(e -> {
-            if (!LogFormat.COLUMNS.contains(e.getKey())) throw new IllegalArgumentException(source + ": defaults." + e.getKey() + " is not a NigraniAI field");
+            if (!DbLogFormat.ALL_FIELDS.contains(e.getKey())) throw new IllegalArgumentException(source + ": defaults." + e.getKey() + " is not a NigraniAI field");
             defaults.put(e.getKey(), e.getValue());
         });
         Map<String, String> levels = new LinkedHashMap<>();
@@ -123,7 +123,9 @@ public final class LogMapper {
                 details.setAll((ObjectNode) v);
             } else if (k.equals("id")) {
                 details.set("client_log_id", v);
-            } else if (LogFormat.COLUMNS.contains(k) && !LogFormat.SERVER_OWNED.contains(k)) {
+            } else if (k.equals("source")) {
+                details.set("client_source", v);              // the service sets source from how the line arrived
+            } else if (DbLogFormat.ALL_FIELDS.contains(k) && !LogFormat.SERVER_OWNED.contains(k)) {
                 if (!out.has(k)) out.set(k, v);
             } else if (!LogFormat.SERVER_OWNED.contains(k)) {
                 details.set(k, v);
@@ -141,7 +143,7 @@ public final class LogMapper {
         if (out.hasNonNull("level")) out.put("level", level(out.get("level").asText()));
         if (out.hasNonNull("kind")) out.put("kind", out.get("kind").asText().trim().toLowerCase(Locale.ROOT));
         if (out.hasNonNull("logged_at")) out.put("logged_at", time(out.get("logged_at")).toString());
-        for (String k : LogFormat.INT_COLUMNS) {
+        for (String k : java.util.List.of("http_status", "duration_ms", "line_no", "row_count")) {
             if (out.hasNonNull(k)) out.set(k, integer(k, out.get(k)));
         }
         if (out.has("message") && !out.get("message").isTextual()) {

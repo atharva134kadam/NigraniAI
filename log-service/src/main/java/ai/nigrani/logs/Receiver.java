@@ -18,7 +18,9 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li>POST /ingest — Authorization: Bearer &lt;client key&gt;; body = one JSON object, a JSON array or NDJSON
  *       (gzip allowed). 202 {"accepted", "rejected": [{"index", "reason"}]} once Kafka holds every accepted line.
- *       401 bad key · 413 too big · 429 rate limit · 503 Kafka unavailable (retry).</li>
+ *       401 bad key · 413 too big · 429 rate limit · 503 Kafka unavailable (retry). Lines with kind "db" are
+ *       database activity (contract C9). ?test=1 marks the wizard's sample lines (source "test").
+ *       ?format=… (raw pgAudit / MySQL audit / server log lines) is refused until those readers exist.</li>
  *   <li>GET /health — {"ok", "kafka", "topic", "accepted_total", "rejected_total"}.</li>
  * </ul>
  */
@@ -76,7 +78,14 @@ public final class Receiver implements AutoCloseable {
             ctx.status(401).json(Map.of("error", "missing or wrong API key"));
             return;
         }
-        IngestService.Outcome o = ingest.ingest(client.get(), ctx.bodyAsBytes(), ctx.header("Content-Encoding"));
+        String format = ctx.queryParam("format");
+        if (format != null && !format.isBlank() && !format.equals("json")) {
+            ctx.status(400).json(Map.of("error", "format '" + (format.length() > 40 ? format.substring(0, 40) : format)
+                    + "' is not supported yet; send JSON lines (database activity with kind \"db\")", "accepted", 0, "rejected", java.util.List.of()));
+            return;
+        }
+        String source = "1".equals(ctx.queryParam("test")) || "true".equals(ctx.queryParam("test")) ? "test" : LogFormat.DEFAULT_SOURCE;
+        IngestService.Outcome o = ingest.ingest(client.get(), ctx.bodyAsBytes(), ctx.header("Content-Encoding"), source);
         if (o.status() == 429 || o.status() == 503) ctx.header("Retry-After", o.status() == 429 ? "1" : "5");
         Map<String, Object> body = new LinkedHashMap<>();
         if (o.error() != null) body.put("error", o.error());

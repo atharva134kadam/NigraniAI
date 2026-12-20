@@ -71,4 +71,23 @@ class LogValidatorTest {
         assertEquals(LogFormat.MAX_MESSAGE_CHARS, out.get("message").asText().length());
         assertTrue(out.at("/details/message_truncated").asBoolean());
     }
+
+    @Test
+    void setsTheSourceAndTagsMaskedLines() throws Exception {
+        assertEquals("app", LogValidator.finish(line(OK), NOW).get("source").asText());
+        assertEquals("import", LogValidator.finish(line(OK), NOW, "import").get("source").asText());
+        ObjectNode clean = LogValidator.finish(line(OK), NOW);
+        assertEquals(0, clean.get("risk_indicators").size());
+        ObjectNode masked = LogValidator.finish(line(OK.replace("GET /health 200", "reset for priya@gmail.com")), NOW);
+        assertEquals("[\"pii_pattern_masked\"]", masked.get("risk_indicators").toString());
+        ObjectNode claimed = LogValidator.finish(line(OK.replace("}", ",\"risk_indicators\":[\"pii_pattern_masked\"]}")), NOW);
+        assertEquals(0, claimed.get("risk_indicators").size(), "only the service sets the tag");
+    }
+
+    @Test
+    void aClientsOwnSourceIsKeptInDetails() throws Exception {
+        ObjectNode out = LogValidator.finish(line(OK.replace("}", ",\"source\":\"pgaudit\"}")), NOW);
+        assertEquals("app", out.get("source").asText());
+        assertEquals("pgaudit", out.at("/details/client_source").asText());
+    }
 }

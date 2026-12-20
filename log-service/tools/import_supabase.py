@@ -74,6 +74,7 @@ def copy(rows, client, ch):
         if r["id"] in have:
             continue
         row = {"client_id": client, **r, "details": json.dumps(r.get("details") or {}, ensure_ascii=False)}
+        row["source"] = "import"                     # contract C9: copied from NigraniAI's shared Supabase tables
         row["risk_indicators"] = row.get("risk_indicators") or []
         row["masked_pii_types"] = row.get("masked_pii_types") or []
         lines.append(json.dumps(row, ensure_ascii=False))

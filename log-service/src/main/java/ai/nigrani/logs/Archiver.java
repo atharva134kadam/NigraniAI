@@ -45,7 +45,9 @@ import java.util.zip.GZIPOutputStream;
  * <pre>
  *   {archiveDir}/{client}/{yyyy}/{mm}/{yyyy-mm-dd}_{stamp}.ndjson.gz   one line per log, NigraniAI Log Format
  *   {archiveDir}/{client}/{yyyy}/{mm}/{yyyy-mm-dd}_{stamp}.json        manifest: rows, sha256, status
+ *   {archiveDir}/{client}/{yyyy}/{mm}/{yyyy-mm-dd}_database_{stamp}.…  the same for database activity (contract C9)
  * </pre>
+ * The wizard's sample test lines (source "test") are removed after one day instead of being archived.
  * For each client and day, safely:
  * <ol>
  *   <li>the ids to archive are saved in ClickHouse (nigrani.archive_batches), so every later step works on
@@ -62,7 +64,7 @@ public final class Archiver {
     private static final Logger LOG = LoggerFactory.getLogger(Archiver.class);
     static final String BATCHES = "nigrani.archive_batches";
     static final int LEGAL_MIN_KEEP_DAYS = 365;
-    private static final Pattern NAME = Pattern.compile("(\\d{4}-\\d\\d-\\d\\d)_[0-9TZ]+\\.(ndjson\\.gz|json|ndjson\\.gz\\.tmp|json\\.tmp)");
+    private static final Pattern NAME = Pattern.compile("(\\d{4}-\\d\\d-\\d\\d)_(?:database_)?[0-9TZ]+\\.(ndjson\\.gz|json|ndjson\\.gz\\.tmp|json\\.tmp)");
     private static final Pattern SAFE_CLIENT = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS'Z'").withZone(ZoneOffset.UTC);
     private static final String DAY_RANGE = "client_id = {c:String} AND logged_at >= toDateTime64({day:Date}, 3, 'UTC') "
@@ -96,7 +98,11 @@ public final class Archiver {
     public Result run(String client, boolean dryRun) throws IOException {
         LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
         LocalDate cutoff = today.minusDays(hotDays);
-        if (dryRun) return new Result(plan(client, cutoff), 0, 0, 0, 0);
+        if (dryRun) {
+            List<String> days = new ArrayList<>();
+            for (String table : ClickHouseSink.TABLES) days.addAll(label(table, plan(table, client, cutoff)));
+            return new Result(days, 0, 0, 0, 0);
+        }
 
         Files.createDirectories(dir);
         try (FileChannel lockFile = FileChannel.open(dir.resolve(".archive.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -106,16 +112,21 @@ public final class Archiver {
                 return new Result(List.of(), 0, 0, 0, 0);
             }
             int resumed = cleanUpAndResume();
-            List<String> days = plan(client, cutoff);
+            dropTestLines();
+            List<String> days = new ArrayList<>();
             int files = 0;
             long rows = 0;
-            for (String d : days) {
-                String[] cd = d.split(" ");
-                long n = archiveDay(cd[0], LocalDate.parse(cd[1]));
-                if (n > 0) {
-                    files++;
-                    rows += n;
+            for (String table : ClickHouseSink.TABLES) {
+                List<String> tableDays = plan(table, client, cutoff);
+                for (String d : tableDays) {
+                    String[] cd = d.split(" ");
+                    long n = archiveDay(table, cd[0], LocalDate.parse(cd[1]));
+                    if (n > 0) {
+                        files++;
+                        rows += n;
+                    }
                 }
+                days.addAll(label(table, tableDays));
             }
             int pruned = prune(today.minusDays(keepDays));
             if (files + resumed + pruned > 0) {
@@ -134,8 +145,20 @@ public final class Archiver {
         }
     }
 
-    /** "client day" for every day before the cutoff that still has rows in ClickHouse. */
-    private List<String> plan(String client, LocalDate cutoff) throws IOException {
+    /** Days of database activity are listed as "client day database". */
+    private static List<String> label(String table, List<String> days) {
+        return table.equals(ClickHouseSink.TABLE) ? days : days.stream().map(d -> d + " database").toList();
+    }
+
+    /** The wizard's sample test lines are only kept for a day (contract C9, section 2). */
+    private void dropTestLines() throws IOException {
+        for (String table : ClickHouseSink.TABLES) {
+            ch.query("DELETE FROM " + table + " WHERE source = 'test' AND ingested_at < now64(6) - INTERVAL 1 DAY", Map.of());
+        }
+    }
+
+    /** "client day" for every day before the cutoff that still has rows in the table. */
+    private List<String> plan(String table, String client, LocalDate cutoff) throws IOException {
         Map<String, String> p = new LinkedHashMap<>();
         p.put("cutoff", cutoff.toString());
         String where = "logged_at < toDateTime64({cutoff:Date}, 3, 'UTC')";
@@ -143,7 +166,7 @@ public final class Archiver {
             where += " AND client_id = {c:String}";
             p.put("c", client);
         }
-        String out = ch.query("SELECT client_id, toString(toDate(logged_at, 'UTC')) AS day FROM " + ClickHouseSink.TABLE
+        String out = ch.query("SELECT client_id, toString(toDate(logged_at, 'UTC')) AS day FROM " + table
                 + " WHERE " + where + " GROUP BY client_id, day ORDER BY client_id, day FORMAT TabSeparated", p);
         List<String> days = new ArrayList<>();
         for (String line : out.split("\n")) {
@@ -158,22 +181,28 @@ public final class Archiver {
         return days;
     }
 
-    /** Archive one client's day; returns the number of rows archived (0 if none). */
+    /** Archive one client's day of activity logs; returns the number of rows archived (0 if none). */
     long archiveDay(String client, LocalDate day) throws IOException {
+        return archiveDay(ClickHouseSink.TABLE, client, day);
+    }
+
+    /** Archive one client's day of one table; returns the number of rows archived (0 if none). */
+    long archiveDay(String table, String client, LocalDate day) throws IOException {
         String batch = UUID.randomUUID().toString();
         Map<String, String> p = Map.of("c", client, "day", day.toString(), "b", batch);
         ch.query("INSERT INTO " + BATCHES + " (batch, client_id, id) SELECT {b:String}, client_id, id FROM "
-                + ClickHouseSink.TABLE + " FINAL WHERE " + DAY_RANGE, p);
+                + table + " FINAL WHERE " + DAY_RANGE, p);
         long expected = Long.parseLong(ch.query("SELECT count() FROM " + BATCHES + " WHERE batch = {b:String}", p).strip());
         if (expected == 0) return 0;
 
         Path monthDir = dir.resolve(client).resolve(String.format("%04d", day.getYear())).resolve(String.format("%02d", day.getMonthValue()));
         Files.createDirectories(monthDir);
-        String base = day + "_" + STAMP.format(clock.instant());
+        boolean db = table.equals(ClickHouseSink.DB_TABLE);
+        String base = day + "_" + (db ? "database_" : "") + STAMP.format(clock.instant());
         Path file = monthDir.resolve(base + ".ndjson.gz");
         Path tmp = monthDir.resolve(base + ".ndjson.gz.tmp");
 
-        long written = export(p, tmp);
+        long written = export(table, p, tmp);
         Verified v = verify(tmp);
         if (written != expected || v.lines != expected) {
             Files.deleteIfExists(tmp);
@@ -184,6 +213,7 @@ public final class Archiver {
 
         ObjectNode m = Json.MAPPER.createObjectNode();
         m.put("client_id", client);
+        m.put("table", table);
         m.put("day", day.toString());
         m.put("file", file.getFileName().toString());
         m.put("rows", expected);
@@ -202,8 +232,8 @@ public final class Archiver {
     }
 
     /** Stream exactly the batch's rows into a gzip file, one NigraniAI-format line each; returns the line count. */
-    private long export(Map<String, String> p, Path tmp) throws IOException {
-        String sql = "SELECT * FROM " + ClickHouseSink.TABLE + " FINAL WHERE " + DAY_RANGE + IN_BATCH
+    private long export(String table, Map<String, String> p, Path tmp) throws IOException {
+        String sql = "SELECT * FROM " + table + " FINAL WHERE " + DAY_RANGE + IN_BATCH
                 + " ORDER BY logged_at, id SETTINGS date_time_output_format = 'iso', output_format_json_quote_64bit_integers = 0"
                 + " FORMAT JSONEachRow";
         long n = 0;
@@ -260,8 +290,10 @@ public final class Archiver {
     /** Delete exactly the archived ids from ClickHouse, check they are gone, mark the manifest done. */
     private void removeFromClickHouse(ObjectNode m, Path manifest) throws IOException {
         Map<String, String> p = Map.of("c", m.get("client_id").asText(), "day", m.get("day").asText(), "b", m.get("batch").asText());
-        ch.query("DELETE FROM " + ClickHouseSink.TABLE + " WHERE " + DAY_RANGE + IN_BATCH, p);
-        long left = Long.parseLong(ch.query("SELECT count() FROM " + ClickHouseSink.TABLE + " WHERE " + DAY_RANGE + IN_BATCH, p).strip());
+        String table = m.path("table").asText(ClickHouseSink.TABLE);          // manifests from before C9 have no table
+        if (!ClickHouseSink.TABLES.contains(table)) throw new IOException("archive: unknown table " + table + " in " + manifest);
+        ch.query("DELETE FROM " + table + " WHERE " + DAY_RANGE + IN_BATCH, p);
+        long left = Long.parseLong(ch.query("SELECT count() FROM " + table + " WHERE " + DAY_RANGE + IN_BATCH, p).strip());
         if (left != 0) throw new IOException("archive: " + left + " archived rows still in ClickHouse for " + m.get("client_id").asText() + " " + m.get("day").asText());
         m.put("status", "done");
         m.put("removed_from_clickhouse_at", clock.instant().toString());

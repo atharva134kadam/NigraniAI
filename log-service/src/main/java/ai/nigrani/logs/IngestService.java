@@ -29,6 +29,9 @@ public final class IngestService {
     public static final int MAX_LINES = 10_000;
     public static final int MAX_UNZIPPED_BYTES = 20 * 1024 * 1024;
     public static final String CLIENT_HEADER = "client";
+    /** Kafka header naming the table a row goes to; absent means activity_logs (rows queued before C9). */
+    public static final String TABLE_HEADER = "table";
+    public static final String ACTIVITY = "activity_logs", DATABASE = "database_logs";
 
     /** One rejected line: its position in the request and why. */
     public record Reject(int index, String reason) {}
@@ -46,6 +49,11 @@ public final class IngestService {
     }
 
     public Outcome ingest(ClientRegistry.Client client, byte[] body, String contentEncoding) {
+        return ingest(client, body, contentEncoding, LogFormat.DEFAULT_SOURCE);
+    }
+
+    /** As above, for lines that arrived from `source` (contract C9, section 2: "app", or "test" for the wizard). */
+    public Outcome ingest(ClientRegistry.Client client, byte[] body, String contentEncoding, String source) {
         List<JsonNode> lines;
         try {
             lines = parse(unzip(body, contentEncoding));
@@ -60,6 +68,7 @@ public final class IngestService {
 
         Instant now = Instant.now();
         List<ObjectNode> rows = new ArrayList<>(lines.size());
+        List<String> tables = new ArrayList<>(lines.size());
         List<Reject> rejected = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
             JsonNode line = lines.get(i);
@@ -68,7 +77,10 @@ public final class IngestService {
                 continue;
             }
             try {
-                rows.add(LogValidator.finish(client.mapper.map(line), now));
+                ObjectNode mapped = client.mapper.map(line);
+                boolean db = DbLogFormat.KIND.equals(mapped.path("kind").asText(null));
+                rows.add(db ? DbValidator.finish(mapped, now, source) : LogValidator.finish(mapped, now, source));
+                tables.add(db ? DATABASE : ACTIVITY);
             } catch (LogMapper.MappingException | LogValidator.Rejected e) {
                 rejected.add(new Reject(i, e.getMessage()));
             }
@@ -76,9 +88,10 @@ public final class IngestService {
 
         List<Future<RecordMetadata>> sent = new ArrayList<>(rows.size());
         try {
-            for (ObjectNode row : rows) {
-                ProducerRecord<String, String> rec = new ProducerRecord<>(topic, client.id, row.toString());
+            for (int i = 0; i < rows.size(); i++) {
+                ProducerRecord<String, String> rec = new ProducerRecord<>(topic, client.id, rows.get(i).toString());
                 rec.headers().add(CLIENT_HEADER, client.id.getBytes(StandardCharsets.UTF_8));
+                rec.headers().add(TABLE_HEADER, tables.get(i).getBytes(StandardCharsets.UTF_8));
                 sent.add(producer.send(rec));
             }
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
