@@ -143,6 +143,9 @@ public final class Writer implements Runnable {
         String client = r.key();
         Header h = r.headers().lastHeader(IngestService.CLIENT_HEADER);
         if (h != null) client = new String(h.value(), StandardCharsets.UTF_8);
+        Header t = r.headers().lastHeader(IngestService.TABLE_HEADER);
+        String table = t != null && IngestService.DATABASE.equals(new String(t.value(), StandardCharsets.UTF_8))
+                ? IngestService.DATABASE : IngestService.ACTIVITY;
         try {
             JsonNode n = Json.MAPPER.readTree(r.value());
             String id = n.path("id").asText(null);
@@ -150,7 +153,7 @@ public final class Writer implements Runnable {
                 LOG.warn("skipping a message without client or id at {}-{}@{}", r.topic(), r.partition(), r.offset());
                 return null;
             }
-            return new Sink.Row(client, id, r.value());
+            return new Sink.Row(client, id, r.value(), table);
         } catch (IOException e) {
             LOG.warn("skipping a message that is not JSON at {}-{}@{}", r.topic(), r.partition(), r.offset());
             return null;

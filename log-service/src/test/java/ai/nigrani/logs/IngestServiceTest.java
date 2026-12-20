@@ -91,4 +91,35 @@ class IngestServiceTest {
         assertEquals(503, o.status());
         assertEquals(0, o.accepted());
     }
+
+    @Test
+    void databaseLinesGoToTheirOwnTableWithASource() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        String db = "{\"logged_at\":\"2026-12-03T09:00:00Z\",\"service\":\"booking-api\",\"level\":\"INFO\",\"kind\":\"db\","
+                + "\"event\":\"db_query\",\"operation\":\"SELECT\",\"db_table\":\"public.guests\","
+                + "\"sql_template\":\"SELECT * FROM public.guests WHERE phone = '9876543210'\"}";
+        byte[] body = (LINE.formatted("app line") + "\n" + db + "\n").getBytes(StandardCharsets.UTF_8);
+        IngestService.Outcome o = svc.ingest(client(), body, null);
+        assertEquals(202, o.status());
+        assertEquals(2, o.accepted());
+        assertEquals("activity_logs", new String(p.history().get(0).headers().lastHeader("table").value(), StandardCharsets.UTF_8));
+        assertEquals("database_logs", new String(p.history().get(1).headers().lastHeader("table").value(), StandardCharsets.UTF_8));
+        JsonNode row = Json.MAPPER.readTree(p.history().get(1).value());
+        assertEquals("SELECT * FROM public.guests WHERE phone = ?", row.get("sql_template").asText());
+        assertFalse(p.history().get(1).value().contains("9876543210"), "no values from SQL reach Kafka");
+        assertEquals("app", Json.MAPPER.readTree(p.history().get(0).value()).get("source").asText());
+    }
+
+    @Test
+    void theWizardsTestLinesAreMarked() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        IngestService.Outcome o = svc.ingest(client(), LINE.formatted("hi priya@gmail.com").getBytes(StandardCharsets.UTF_8), null, "test");
+        assertEquals(1, o.accepted());
+        JsonNode row = Json.MAPPER.readTree(p.history().get(0).value());
+        assertEquals("test", row.get("source").asText());
+        assertTrue(row.get("pii_masked").asBoolean());
+        assertEquals(0, row.get("risk_indicators").size());
+    }
 }

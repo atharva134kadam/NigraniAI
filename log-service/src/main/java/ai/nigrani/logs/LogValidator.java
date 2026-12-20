@@ -23,8 +23,13 @@ public final class LogValidator {
         public Rejected(String reason) { super(reason); }
     }
 
-    /** Validate, mask and complete `in` (already mapped). `now` is the ingest time. */
+    /** Validate, mask and complete `in` (already mapped), from an app (source "app"). `now` is the ingest time. */
     public static ObjectNode finish(ObjectNode in, Instant now) throws Rejected {
+        return finish(in, now, LogFormat.DEFAULT_SOURCE);
+    }
+
+    /** As above, for a line that arrived from `source` (contract C9, section 2). */
+    public static ObjectNode finish(ObjectNode in, Instant now, String source) throws Rejected {
         for (String f : LogFormat.REQUIRED) {
             if (!in.hasNonNull(f)) throw new Rejected("missing required field '" + f + "'");
         }
@@ -83,13 +88,17 @@ public final class LogValidator {
         }
         found.addAll(PiiMasker.maskTree(details));
 
+        ArrayNode tags = risks == null || risks.isNull() ? F.arrayNode() : (ArrayNode) risks;
+        tagMasked(tags, !found.isEmpty(), source);
+
         ObjectNode out = F.objectNode();
         for (String col : LogFormat.COLUMNS) {
             switch (col) {
                 case "id" -> out.put("id", Ids.newLogId(now));
                 case "ingested_at" -> out.put("ingested_at", now.toString());
                 case "severity" -> out.put("severity", in.hasNonNull("severity") ? in.get("severity").asText() : severityFor(level));
-                case "risk_indicators" -> out.set("risk_indicators", risks == null || risks.isNull() ? F.arrayNode() : risks);
+                case "source" -> out.put("source", source);
+                case "risk_indicators" -> out.set("risk_indicators", tags);
                 case "is_demo" -> out.put("is_demo", in.path("is_demo").asBoolean(false));
                 case "pii_masked" -> out.put("pii_masked", !found.isEmpty());
                 case "masked_pii_types" -> {
@@ -106,6 +115,17 @@ public final class LogValidator {
             }
         }
         return out;
+    }
+
+    /**
+     * The pii_pattern_masked tag (contract C9, section 5): on when personal data was masked in the line, never on
+     * the wizard's test lines, and never sent in by a client for a line that had nothing masked.
+     */
+    static void tagMasked(ArrayNode tags, boolean masked, String source) {
+        for (int i = tags.size() - 1; i >= 0; i--) {
+            if (LogFormat.PII_TAG.equals(tags.get(i).asText())) tags.remove(i);
+        }
+        if (masked && !"test".equals(source)) tags.add(LogFormat.PII_TAG);
     }
 
     static String severityFor(String level) {

@@ -26,7 +26,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Stores rows in ClickHouse (table nigrani.activity_logs, see clickhouse-schema.sql) over its HTTP interface.
+ * Stores rows in ClickHouse over its HTTP interface: nigrani.activity_logs, and nigrani.database_logs for
+ * database activity (contract C9); see clickhouse-schema.sql.
  * <ul>
  *   <li>Write once: before inserting, it asks ClickHouse which of the batch's ids it already holds (by
  *       client and time range, so the lookup uses the table's sort order) and skips them. A batch replayed
@@ -40,6 +41,12 @@ import java.util.Set;
 public final class ClickHouseSink implements Sink {
     private static final Logger LOG = LoggerFactory.getLogger(ClickHouseSink.class);
     static final String TABLE = "nigrani.activity_logs";
+    static final String DB_TABLE = "nigrani.database_logs";
+    static final List<String> TABLES = List.of(TABLE, DB_TABLE);
+
+    static String tableOf(Row r) {
+        return r.database() ? DB_TABLE : TABLE;
+    }
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final URI base;
@@ -65,7 +72,7 @@ public final class ClickHouseSink implements Sink {
                 for (String stmt : sql.split(";")) {
                     if (!stmt.isBlank()) query(stmt.strip(), Map.of());
                 }
-                LOG.info("ClickHouse ready at {} (table {})", base, TABLE);
+                LOG.info("ClickHouse ready at {} (tables {})", base, TABLES);
                 return this;
             } catch (IOException e) {
                 if (System.currentTimeMillis() > until) throw new IOException("ClickHouse at " + base + " is not reachable: " + e.getMessage(), e);
@@ -78,29 +85,34 @@ public final class ClickHouseSink implements Sink {
     @Override
     public int write(List<Row> rows) throws IOException {
         if (rows.isEmpty()) return 0;
-        Map<String, List<Row>> byClient = new LinkedHashMap<>();
-        for (Row r : rows) byClient.computeIfAbsent(r.clientId(), k -> new ArrayList<>()).add(r);
-
-        List<String> fresh = new ArrayList<>();
-        for (Map.Entry<String, List<Row>> e : byClient.entrySet()) {
-            Set<String> have = existing(e.getKey(), e.getValue());
-            Set<String> inBatch = new HashSet<>();
-            for (Row r : e.getValue()) {
-                if (have.contains(r.id()) || !inBatch.add(r.id())) continue;
-                fresh.add(toClickHouse(r));
+        Map<String, Map<String, List<Row>>> byTable = new LinkedHashMap<>();
+        for (Row r : rows) {
+            byTable.computeIfAbsent(tableOf(r), k -> new LinkedHashMap<>()).computeIfAbsent(r.clientId(), k -> new ArrayList<>()).add(r);
+        }
+        int stored = 0;
+        for (Map.Entry<String, Map<String, List<Row>>> t : byTable.entrySet()) {
+            List<String> fresh = new ArrayList<>();
+            for (Map.Entry<String, List<Row>> e : t.getValue().entrySet()) {
+                Set<String> have = existing(t.getKey(), e.getKey(), e.getValue());
+                Set<String> inBatch = new HashSet<>();
+                for (Row r : e.getValue()) {
+                    if (have.contains(r.id()) || !inBatch.add(r.id())) continue;
+                    fresh.add(toClickHouse(r));
+                }
+            }
+            if (fresh.isEmpty()) continue;
+            try {
+                insert(t.getKey(), fresh);
+                stored += fresh.size();
+            } catch (Refused refused) {
+                stored += insertOneByOne(t.getKey(), fresh, refused.getMessage());
             }
         }
-        if (fresh.isEmpty()) return 0;
-        try {
-            insert(fresh);
-            return fresh.size();
-        } catch (Refused refused) {
-            return insertOneByOne(fresh, refused.getMessage());
-        }
+        return stored;
     }
 
     /** Ids from this batch that ClickHouse already holds. */
-    private Set<String> existing(String client, List<Row> rows) throws IOException {
+    private Set<String> existing(String table, String client, List<Row> rows) throws IOException {
         Instant min = null, max = null;
         StringBuilder ids = new StringBuilder();
         for (Row r : rows) {
@@ -120,7 +132,7 @@ public final class ClickHouseSink implements Sink {
             params.put("min", min.toString());
             params.put("max", max.toString());
         }
-        String out = query("SELECT id FROM " + TABLE + " WHERE " + where + " FORMAT TabSeparated", params);
+        String out = query("SELECT id FROM " + table + " WHERE " + where + " FORMAT TabSeparated", params);
         Set<String> have = new HashSet<>();
         for (String line : out.split("\n")) if (!line.isBlank()) have.add(line.strip());
         return have;
@@ -150,18 +162,18 @@ public final class ClickHouseSink implements Sink {
         Refused(String m) { super(m); }
     }
 
-    private void insert(List<String> jsonRows) throws IOException {
+    private void insert(String table, List<String> jsonRows) throws IOException {
         String body = String.join("\n", jsonRows) + "\n";
-        String q = "INSERT INTO " + TABLE + " SETTINGS date_time_input_format='best_effort', input_format_skip_unknown_fields=1 FORMAT JSONEachRow";
+        String q = "INSERT INTO " + table + " SETTINGS date_time_input_format='best_effort', input_format_skip_unknown_fields=1 FORMAT JSONEachRow";
         send(q, Map.of(), body);
     }
 
-    private int insertOneByOne(List<String> jsonRows, String firstError) throws IOException {
-        LOG.warn("ClickHouse refused a batch ({}); storing row by row", firstError);
+    private int insertOneByOne(String table, List<String> jsonRows, String firstError) throws IOException {
+        LOG.warn("ClickHouse refused a batch for {} ({}); storing row by row", table, firstError);
         int ok = 0;
         for (String row : jsonRows) {
             try {
-                insert(List.of(row));
+                insert(table, List.of(row));
                 ok++;
             } catch (Refused r) {
                 deadLetter(row, r.getMessage());

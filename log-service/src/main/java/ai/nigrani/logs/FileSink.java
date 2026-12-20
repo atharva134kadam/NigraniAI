@@ -22,7 +22,8 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * Writes rows as NDJSON, one file per client per day: {outDir}/{client}/activity-YYYY-MM-DD.ndjson (UTC).
+ * Writes rows as NDJSON, one file per client per day: {outDir}/{client}/activity-YYYY-MM-DD.ndjson (UTC), and
+ * database activity (contract C9) in {outDir}/{client}/database-YYYY-MM-DD.ndjson.
  * Each batch is flushed to disk (fsync) before write() returns. Ids already written are remembered (the
  * last 200,000 per client, seeded from the two newest files at start), so a batch replayed after a crash
  * is not written twice. A line cut off by a crash is closed off and left for the reader to skip.
@@ -47,7 +48,7 @@ public final class FileSink implements Sink {
         java.util.Set<String> inBatch = new java.util.HashSet<>();
         for (Row r : rows) {
             if (idsOf(r.clientId()).contains(r.id()) || !inBatch.add(r.clientId() + "/" + r.id())) continue;
-            byFile.computeIfAbsent(fileFor(r.clientId(), LocalDate.now(ZoneOffset.UTC)), k -> new StringBuilder())
+            byFile.computeIfAbsent(fileFor(r.clientId(), LocalDate.now(ZoneOffset.UTC), r.database()), k -> new StringBuilder())
                     .append(r.json()).append('\n');
             fresh.add(r);
         }
@@ -71,7 +72,11 @@ public final class FileSink implements Sink {
     }
 
     Path fileFor(String client, LocalDate day) {
-        return outDir.resolve(client).resolve("activity-" + day + ".ndjson");
+        return fileFor(client, day, false);
+    }
+
+    Path fileFor(String client, LocalDate day, boolean database) {
+        return outDir.resolve(client).resolve((database ? "database-" : "activity-") + day + ".ndjson");
     }
 
     private FileChannel channel(Path file) throws IOException {
@@ -105,8 +110,9 @@ public final class FileSink implements Sink {
         if (Files.isDirectory(dir)) {
             List<Path> files;
             try (Stream<Path> s = Files.list(dir)) {
-                files = new ArrayList<>(s.filter(p -> p.getFileName().toString().matches("activity-\\d{4}-\\d{2}-\\d{2}\\.ndjson"))
-                        .sorted(Comparator.reverseOrder()).limit(2).toList());
+                files = new ArrayList<>(s.filter(p -> p.getFileName().toString().matches("(activity|database)-\\d{4}-\\d{2}-\\d{2}\\.ndjson"))
+                        .sorted(Comparator.comparing((Path p) -> p.getFileName().toString().substring(p.getFileName().toString().indexOf('-') + 1))
+                                .reversed()).limit(4).toList());
             }
             java.util.Collections.reverse(files);
             for (Path f : files) {

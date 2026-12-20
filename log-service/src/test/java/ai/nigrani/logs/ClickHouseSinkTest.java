@@ -37,6 +37,11 @@ class ClickHouseSinkTest {
         client = "test-" + UUID.randomUUID().toString().substring(0, 8);
     }
 
+    @org.junit.jupiter.api.AfterAll
+    static void removeTestRows() throws Exception {
+        if (sink != null) sink.query("DELETE FROM " + ClickHouseSink.TABLE + " WHERE client_id = {c:String}", Map.of("c", client));
+    }
+
     private static Sink.Row row(String message) throws Exception {
         ObjectNode in = LogMapper.identity().map(Json.MAPPER.readTree(
                 "{\"logged_at\":\"2026-12-03T09:00:00.123Z\",\"service\":\"api-gateway\",\"level\":\"WARN\",\"kind\":\"request\","

@@ -26,6 +26,7 @@ Everything still goes to `POST /ingest` with the client's API key. There is no s
 | The database's own server log (errors, connections, slow statements) | `?format=postgres_log` or `?format=mysql_log` | `postgres_log`, `mysql_log` |
 | Supabase logs, fetched by the log service's own puller | the puller (no client action) | `supabase_api`, `supabase_auth`, `supabase_postgres` |
 
+- Until the `format` readers ship (with the shipper configs), `?format=` other than `json` is refused with 400.
 - The `format` parsers are built into the log service, so a shipper (Fluent Bit, Vector) only tails a file and
   posts the lines. Ready-made shipper configs come with this work (`log-service/shippers/`).
 - pgAudit text lines need the PostgreSQL setting `log_line_prefix = '%m [%p] %q%u@%d '`, so the user and
@@ -45,7 +46,7 @@ line arrived (the table above); a `source` in the client's own line is ignored a
 | Value | Meaning |
 |---|---|
 | `import` | Copied from NigraniAI's shared Supabase log tables (`tools/import_supabase.py`, ShopSmart) |
-| `test` | The wizard's sample test line. Pages and detectors ignore it; it is removed after 1 day |
+| `test` | The wizard's sample test line, sent with `POST /ingest?test=1`. Pages and detectors ignore it; the daily archive run removes it after 1 day |
 
 Rows stored before this contract read as `app` (the column's default), so nothing old needs rewriting.
 
@@ -83,7 +84,7 @@ row here is `db`.
 | `risk_indicators` | list of text | | Tags. See `pii_pattern_masked` (section 5). |
 | `is_demo`, `scenario` | true/false, text | | Generated demo traffic. |
 | `pii_masked`, `masked_pii_types` | filled | | As in the log format. |
-| `message` | text | **yes** | A short line built from the fields, e.g. `SELECT on public.guests by app_backend, 12 rows`. |
+| `message` | text | filled if not sent | When the line has none, built from the fields, e.g. `SELECT on public.guests by app_backend, 12 rows`. |
 | `details` | JSON object | | Anything else, e.g. `{"pgaudit_class": "READ", "statement_id": 41}`. Never a raw statement. |
 | `source_file`, `line_no` | text, ≥ 0 | | Where the line came from. |
 | `processing_status` | `pending` | filled | |

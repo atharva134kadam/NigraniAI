@@ -123,6 +123,27 @@ curl -X POST http://localhost:8095/ingest -H "Authorization: Bearer $KEY" -H "Co
      -d '{"@timestamp":"2026-12-03T10:00:00Z","log.level":"info","service.name":"api-gateway","event.category":"request","message":"GET /health 200"}'
 ```
 
+### Database activity
+
+Who read or changed which table goes to its own table, `nigrani.database_logs`, in the shape of
+[contract C9](../docs/contracts/C9-database-activity.md). Send it to the same `/ingest` with `"kind": "db"`:
+
+```bash
+curl -X POST http://localhost:8095/ingest -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"logged_at":"2027-01-19T09:15:02Z","service":"booking-api","level":"INFO","kind":"db","event":"db_query",
+          "operation":"UPDATE","db_table":"public.bookings","db_user":"app_backend","row_count":1,
+          "sql_template":"UPDATE public.bookings SET status = '"'"'checked_in'"'"' WHERE guest_id = 812"}'
+```
+
+- **No values from SQL are kept.** The statement is stored as `UPDATE public.bookings SET status = ? WHERE guest_id = ?`
+  with a fingerprint, so the same statement groups together. A statement sent as `sql`, `statement` or `query`
+  is handled the same way; parameters are dropped. One that can't be read keeps no SQL (`details.sql_unparsed`).
+- `message`, `status` and `slow` are filled when not sent (a failed statement is `ERROR`; slow is 1 second or more).
+- Every stored line, app or database, has a `source` (`app` here, `test` for `?test=1`, `import` for lines
+  copied from Supabase). Rows from before read as `app`.
+- When personal data had to be masked in a line, it gets the tag `pii_pattern_masked` in `risk_indicators`.
+- Raw audit lines (`?format=pgaudit` and the others in C9) are refused with 400 until the shipper configs come.
+
 ## 5. Test with ShopSmart's real logs
 
 ```bash
@@ -229,23 +250,26 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `ClientRegistry.java` | API keys (SHA-256 only), rate limits, each client's mapping |
 | `LogMapper.java` | client fields → NigraniAI fields, times, levels |
 | `LogValidator.java` | checks a line, masks it, fills server fields, puts columns in table order |
+| `DbValidator.java`, `DbLogFormat.java` | the same for database activity (`kind: "db"`, contract C9) |
+| `SqlTemplate.java` | replaces every value in a SQL statement with `?`; the fingerprint |
 | `PiiMasker.java` | finds and masks personal data (port of `dashboard/consent_service/pii_engine.py`) |
 | `Writer.java` | Kafka → sink in batches; commits offsets only after the sink stored them |
 | `Sink.java` | where rows go |
-| `ClickHouseSink.java` | batch insert into ClickHouse, skips ids already stored, sets refused rows aside |
-| `Archiver.java` | daily move of logs older than 90 days to `.ndjson.gz` files; removes files after 400 days |
+| `ClickHouseSink.java` | batch insert into ClickHouse (each row into its table), skips ids already stored, sets refused rows aside |
+| `Archiver.java` | daily move of logs older than 90 days to `.ndjson.gz` files (both tables); removes files after 400 days and test lines after 1 day |
 | `FileSink.java` | local NDJSON files (no Docker needed) |
 | `clickhouse-schema.sql` | the ClickHouse tables (created on start) |
 | `Topics.java` | creates the topic with its 7-day / 1 GB limit |
 | `Check.java` | the `check` dry run |
 
-Tests: `mvn test` (30 tests: masking, mapping, validation, keys, file sink, writer retries, ingest), and with
-ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (10 more against the real ClickHouse: storing rows, and the
-archive: old days moved, recent ones kept, late lines, crashes, half-written files, removal after 400 days).
+Tests: `mvn test` (49 tests: masking, mapping, validation, database activity, SQL templates, keys, file sink,
+writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
+ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
+lines, crashes, half-written files, removal after 400 days, test lines after 1 day).
 
 ## Not done yet
 
 - **Archive to S3:** the archive is a local folder today (section 7).
-- **`database_logs`:** database events (`kind: "db"`) are not accepted yet.
+- **Raw database lines:** `?format=pgaudit`, `mysql_audit`, `postgres_log`, `mysql_log` (contract C9) come with the shipper configs; JSON `kind: "db"` lines work now.
 - **Load test** (2,000 lines/s for 10 min), a `/metrics` endpoint, and Fluent Bit / OpenTelemetry examples.
 - **Production Kafka:** more than one broker, TLS and authentication, before it holds real clients' logs.
