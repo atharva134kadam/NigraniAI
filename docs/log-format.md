@@ -5,6 +5,9 @@ This is the shape every log line has once it is inside NigraniAI. It matches the
 send their own logs to the log service, and a per-client **log mapping** translates them
 (see [log-service/README.md](../log-service/README.md#3-connect-a-client-the-log-mapping)).
 
+Database activity (who read or changed which table) has its own shape and table, `database_logs`: see
+[contract C9](contracts/C9-database-activity.md). A mapped line with `kind: "db"` goes there.
+
 ## Fields a client sends (after mapping)
 
 | Field | Type | Required | Meaning |
@@ -31,8 +34,9 @@ send their own logs to the log service, and a per-client **log mapping** transla
 | Field | Value |
 |---|---|
 | `id` | `ls-` + a time-ordered UUIDv7, made when the line is accepted. A client's own `id` is kept as `details.client_log_id`. |
+| `source` | Where the line came from: `app`, a database audit or server log, a Supabase log, `import` or `test` ([C9](contracts/C9-database-activity.md#2-source-where-a-line-came-from)). Set from how the line arrived; a client's own `source` is kept as `details.client_source`. |
 | `ingested_at` | When the log service accepted the line. |
-| `pii_masked`, `masked_pii_types` | Whether personal data was found and masked, and which kinds. |
+| `pii_masked`, `masked_pii_types` | Whether personal data was found and masked, and which kinds. When it was, `risk_indicators` also gets `pii_pattern_masked`. |
 | `processing_status` | `pending` (the dashboard's analysis picks it up from there). |
 
 ## Personal data is masked before anything is stored
