@@ -131,6 +131,9 @@ except client_config.ConfigError as _e:
 CLIENT = CLIENT_CFG["client"]
 ENTITY_MAP = CLIENT_CFG["entity_map"]
 CLIENT_NAME = CLIENT["name"]
+# The client's word for the people whose data it holds ("Customer", "Patient", "Guest"), for text the pages show.
+_P1, _PN = CLIENT["principal_label"]["singular"], CLIENT["principal_label"]["plural"]
+_p1, _pn = _P1.lower(), _PN.lower()
 CLIENT_ID = CLIENT["client_id"]
 # The client's own database, read-only, whatever kind it is (Supabase, PostgreSQL, MySQL): see shop_db.py.
 DB = shop_db.ShopDB(CLIENT["database"]["env_prefix"])
@@ -852,7 +855,7 @@ ML_HOLD_MARGIN = 0.06      # a pattern you dismissed before is held back unless 
 ML_DETECTOR = {
     "id": ML_ID, "name": "Unusual activity (ML model)", "source": "activity_logs", "category": "confidentiality", "severity": "medium",
     "why": "The anomaly model learned what normal looks like for each service, by time of day, from the logs, and this stretch is far outside it. "
-           "Nobody wrote a rule for it, so it can catch patterns the detectors miss: a quiet scrape of customer records, "
+           f"Nobody wrote a rule for it, so it can catch patterns the detectors miss: a quiet scrape of {_p1} records, "
            "unusual sign-in failures, or a service misbehaving.",
     "steps": ["Read the reasons: which measures are above normal, and by how much", "Open the log lines and check who or what caused them",
               "If personal data may have been accessed, lost or exposed, open an incident; otherwise dismiss with a reason"],
@@ -1226,13 +1229,13 @@ ML_CAUSES = [  # in priority order: (label, what it suggests, measures that poin
     ("Personal data leaking into the logs", "confidentiality", {"masked_pii"},
      ["Which log statements carry the personal data", "Fix the logging at the source; check the masker for misses"]),
     ("Possible bulk read of personal data (scraping or export)", "confidentiality", {"personal_data", "personal_share"},
-     ["Which account or service read the records, and how many customers they cover", "Whether an export or report was planned at that time"]),
+     [f"Which account or service read the records, and how many {_pn} they cover", "Whether an export or report was planned at that time"]),
     ("Unusual credential or password activity", "confidentiality", {"credentials"},
-     ["Who changed or reset passwords or tokens, and whether customers asked for it", "Whether sign-ins came from new places at the same time"]),
+     [f"Who changed or reset passwords or tokens, and whether {_pn} asked for it", "Whether sign-ins came from new places at the same time"]),
     ("Unusual volume of data operations", "confidentiality", {"operations"},
      ["Which operations ran (logins, orders, profile changes) and for whom", "A batch job, import or test run at that time"]),
     ("Service failure or slowdown", "availability", {"errors", "error_rate", "server_errors", "latency_p95", "warnings"},
-     ["The service's error messages around the peak", "Whether customers could still use the service", "A deploy or config change just before"]),
+     ["The service's error messages around the peak", f"Whether {_pn} could still use the service", "A deploy or config change just before"]),
     ("Traffic spike", "availability", {"requests"},
      ["Where the extra traffic came from (a campaign, a bot, a partner)", "Whether it carried personal data"]),
 ]
@@ -1248,7 +1251,7 @@ def _ml_cause(sg):
         gap = "its first activity in this window" if quiet is None else f"after {quiet // 60} h {quiet % 60} min with no activity"
         return {"label": "Start-up burst (restart or deploy)", "category": "availability", "confidence": "medium",
                 "why": f"It came {gap}; services log a burst of set-up events (schema checks, seeding, connections) when they start.",
-                "check": ["Whether the service was restarted or deployed at that time", "That the start-up lines are set-up events, not customer activity",
+                "check": ["Whether the service was restarted or deployed at that time", f"That the start-up lines are set-up events, not {_p1} activity",
                           "If it wasn't a planned restart, why the service stopped"]}
     if len(sg.get("together") or []) >= 2 and not ML_SECURITY & set(feats):
         return {"label": "Outage, deploy or restart across services", "category": "availability", "confidence": "high",
@@ -1406,9 +1409,9 @@ TIME_FIELDS = {"aware_at", "occurred_from", "occurred_to", "extension_until"}
 LONG_TEXT = {"description", "impact", "cause", "mitigation", "remedial", "person_findings", "safety_advice", "closure_note", "principal_note"}
 FIELD_LABELS = {"title": "Title", "status": "Status", "severity": "Severity", "categories": "Breach type", "aware_at": "Became aware",
                 "occurred_from": "Started", "occurred_to": "Ended", "location": "Location", "services": "Systems",
-                "data_categories": "Data involved", "principals_affected": "Customers affected", "description": "Nature and extent",
+                "data_categories": "Data involved", "principals_affected": f"{_PN} affected", "description": "Nature and extent",
                 "impact": "Likely impact", "cause": "Cause", "mitigation": "Mitigation", "remedial": "Remedial measures",
-                "person_findings": "Findings on who caused it", "safety_advice": "Advice to customers", "cyber_incident": "Cyber incident (CERT-In)",
+                "person_findings": "Findings on who caused it", "safety_advice": f"Advice to {_pn}", "cyber_incident": "Cyber incident (CERT-In)",
                 "extension_until": "Board extension until", "closure_note": "Closure note", "principal_note": "Notice channel", "owner": "Owner"}
 
 
@@ -1511,7 +1514,7 @@ def _short(v, key=""):
     return str(v)[:80]
 
 
-OB_LABELS = {"cert_in": "CERT-In report", "board_initial": "Initial intimation to the Board", "principals": "Notice to affected customers", "board_report": "Detailed report to the Board"}
+OB_LABELS = {"cert_in": "CERT-In report", "board_initial": "Initial intimation to the Board", "principals": f"Notice to affected {_pn}", "board_report": "Detailed report to the Board"}
 
 
 def update_incident(iid, rev, changes, user):
@@ -1601,15 +1604,25 @@ AI_PREFER = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "l
 _ai_model = {"value": os.getenv("GROK_MODEL", ""), "at": 0}
 AI_UA = "DPDP-Compliance-Dashboard/1.0"   # the providers' firewalls reject Python's default User-Agent
 
-AI_SYSTEM = """You are NigraniAI, the AI analyst inside the NigraniAI DPDP compliance system for ShopSmart, an Indian e-commerce company.
+def ai_system() -> str:
+    """The AI's instructions for this client: its name, what it is, and its word for people."""
+    about = (CLIENT.get("description") or "").strip().rstrip(".")
+    text = AI_SYSTEM
+    for k, v in (("«CLIENT»", CLIENT_NAME), ("«ABOUT»", f" ({about})" if about else ""), ("«People»", _PN), ("«people»", _pn),
+                 ("«Person»", _P1), ("«person»", _p1)):
+        text = text.replace(k, v)
+    return text.replace("ShopSmart", CLIENT_NAME)
+
+
+AI_SYSTEM = """You are NigraniAI, the AI analyst inside the NigraniAI DPDP compliance system for «CLIENT»«ABOUT».
 You help a privacy/compliance analyst understand and act on what the dashboard shows, under India's Digital Personal
 Data Protection Act 2023 (DPDP Act) and the DPDP Rules 2025.
 
 The dashboard has these sections (you can explain how they work):
-- Log Telemetry: live structured logs from 9 ShopSmart services (NigraniAI activity_logs), with personal data masked and shown inline.
-- Consent & Purpose: an editable, versioned policy (purposes, processing sources, notices, rules R1..R8 built from templates) evaluated on the shop database; findings per customer and per rule.
+- Log Telemetry: live structured logs from «CLIENT»'s services, with personal data masked and shown inline.
+- Consent & Purpose: an editable, versioned policy (purposes, processing sources, notices, rules R1..R8 built from templates) evaluated on «CLIENT»'s database; findings per «person» and per rule.
 - Retention: an editable schedule (erasure requests, delete/review periods, legal minimums, inactivity) measured on live data; worklists, never deletes.
-- Breach Response: detectors on the logs raise signals; incidents in a breach register with Rule 7 clocks (CERT-In 6 h, Board initial "without delay", customers "without delay", Board detailed report 72 h) and drafted notices.
+- Breach Response: detectors on the logs raise signals; incidents in a breach register with Rule 7 clocks (CERT-In 6 h, Board initial "without delay", «people» "without delay", Board detailed report 72 h) and drafted notices.
 - Dashboard: live charts and the "Needs attention" list.
 
 LEGAL REFERENCE (use these; do not cite sections you are unsure of):
@@ -1621,16 +1634,16 @@ LEGAL REFERENCE (use these; do not cite sections you are unsure of):
 UI MAP (the only controls that exist; never invent buttons or features):
 - Dashboard: headline cards, charts, "Needs attention" list (read-only; links to sections).
 - Log Telemetry: service tabs; filters for time range, level, layer, kind, PII; search; click a row for details; click a trace id to see the whole trace; "Raw lines" toggle; "Load older". There is no export in Log Telemetry.
-- Consent & Purpose: tabs Overview, Customers (search by customer number, "Look up" a full email or phone, status filters, open a customer to see the consent record and timeline), Issues (issue detail with fix steps, evidence table, "Export CSV", "Ask AI"), Rules (switch rules on/off, "Edit" a rule, "Add rule"; side panels to manage Purposes, Processing sources, Notices, Consent fields, Data inventory; "Version history"/"Restore"; changes need "Save new version" with a note).
+- Consent & Purpose: tabs Overview, «People» (search by «person» number, "Look up" a full email or phone, status filters, open a «person» to see the consent record and timeline), Issues (issue detail with fix steps, evidence table, "Export CSV", "Ask AI"), Rules (switch rules on/off, "Edit" a rule, "Add rule"; side panels to manage Purposes, Processing sources, Notices, Consent fields, Data inventory; "Version history"/"Restore"; changes need "Save new version" with a note).
 - Retention: tabs Overview, Records ("Export worklist (CSV)"), Erasure & inactivity, Schedule (edit/add rules, "due soon" window, version history).
 - Breach Response: "Report a breach", "Check now"; Signals ("Review", "Open incident", add to an open incident, "Dismiss" with a reason, "Ask AI"); Breach register (search, "Export register (CSV)"); incident page (status steps Suspected/Confirmed/Contained/Closed/Not a breach, "Cyber incident" toggle, "Mark as sent" per obligation, Board extension date, incident form + "Save changes", Notices: "Copy", "Download .txt", "Mark as sent"); Detectors & settings (edit/add detectors, response clocks, notice contact, look-back days, version history).
-- The dashboard is read-only towards ShopSmart: it cannot stop processing, message customers, send notices or delete data. Say those actions are done in ShopSmart's own systems (e.g. the customer-service or notification job) and the dashboard verifies them afterwards.
+- The dashboard is read-only towards ShopSmart: it cannot stop processing, message «people», send notices or delete data. Say those actions are done in ShopSmart's own systems (e.g. the support or notification job) and the dashboard verifies them afterwards.
 
 Rules:
 1. Ground every factual statement about ShopSmart in the CONTEXT JSON supplied with the question. Quote the actual numbers, ids, rule ids, detector names and dates. Never invent data. Use the pre-computed totals and rankings in CONTEXT instead of adding numbers up yourself. "Server errors" means HTTP 5xx responses; "error lines" means log level ERROR; keep them distinct. If the context does not contain what is needed, say what is missing and where in the dashboard to look.
 2. Explain the law precisely and cite sections (e.g. "DPDP Act s.6(1)", "Rules 2025, Rule 7(2)(b)"). If unsure of a citation, say so. Rule 7 (breach intimation) applies from 13 May 2027.
 3. Be practical. Shape the answer to the question; use these headings when they help: **Answer**, **Why it matters**, **What to do now** (numbered, concrete steps, naming the dashboard section/button), **How to prevent it**. Skip headings that add nothing. Keep it tight: at most about 300 words unless asked for detail; short bullets; a table only when comparing several items.
-4. Timestamps in CONTEXT are UTC (ISO); always present them in IST (UTC+5:30), e.g. "16 Oct, 2:08 PM IST". Customers are referred to only by number (e.g. "Customer #6"). Never ask for or output names, emails, phone numbers or other personal data.
+4. Timestamps in CONTEXT are UTC (ISO); always present them in IST (UTC+5:30), e.g. "16 Oct, 2:08 PM IST". «People» are referred to only by number (e.g. "«Person» #6"). Never ask for or output names, emails, phone numbers or other personal data.
 5. You cannot change data or settings; tell the analyst exactly where to do it.
 6. This is decision support, not legal advice; mention that only when the question is about legal liability.
 7. Always finish with this final line (mandatory, even for short answers): three short follow-up questions the analyst might ask next, in exactly this form:
@@ -1709,7 +1722,7 @@ def ai_messages(body, limit=AI_CTX_CHARS):
     if not q:
         raise ValueError("Ask a question.")
     ctx_json = shrink(json.loads(json.dumps(body.get("context") or {}, default=str)), limit)
-    msgs = [{"role": "system", "content": AI_SYSTEM.replace("ShopSmart", CLIENT_NAME)}]
+    msgs = [{"role": "system", "content": ai_system()}]
     for h in (body.get("history") or [])[-4:]:
         if h.get("role") in ("user", "assistant") and h.get("content"):
             msgs.append({"role": h["role"], "content": str(h["content"])[:1500]})
@@ -1810,9 +1823,9 @@ SERVICES = {
     "dashboard": ("Dashboard", {"View": ("Read", "Open the main dashboard and its charts", "interface")}),
     "telemetry": ("Log Telemetry", {"ReadLogs": ("Read", "Read the structured service logs and inline personal data", "interface")}),
     "consent": ("Consent & Purpose", {
-        "ReadFindings": ("Read", "Read the consent policy, findings, customers and issues", "server"),
-        "LookupCustomer": ("Read", "Find a customer number from a full email or phone", "server"),
-        "ExportEvidence": ("Read", "Download issue evidence and customer findings as CSV", "interface"),
+        "ReadFindings": ("Read", f"Read the consent policy, findings, {_pn} and issues", "server"),
+        "LookupCustomer": ("Read", f"Find a {_p1} number from a full email or phone", "server"),
+        "ExportEvidence": ("Read", f"Download issue evidence and {_p1} findings as CSV", "interface"),
         "EditPolicy": ("Write", "Change purposes, rules, notices and the data inventory; save new versions", "server"),
         "RestorePolicyVersion": ("Write", "Restore an earlier consent policy version", "server")}),
     "retention": ("Retention", {
@@ -2349,9 +2362,9 @@ METERS = {
     "ai.questions": ("AI questions", "questions", "meter", True, 1, "Questions answered by the AI assistant"),
     "ai.tokens": ("AI tokens", "tokens", "meter", True, 100000, "Tokens sent to and received from the AI provider (prompt + answer)"),
     "ai.attachments": ("Files attached to AI", "files", "meter", True, 1, "Files dropped into AI questions"),
-    "lookups": ("Customer lookups", "lookups", "meter", True, 1, "Customer number lookups by full email or phone"),
+    "lookups": (f"{_P1} lookups", "lookups", "meter", True, 1, f"{_P1} number lookups by full email or phone"),
     "evidence.packs": ("Evidence packs", "packs", "meter", False, 1, "Evidence packs exported for an auditor or the Board"),
-    "pii.scans": ("PII detection scans", "scans", "meter", False, 1, "Sampled-value PII detection runs over the customer database"),
+    "pii.scans": ("PII detection scans", "scans", "meter", False, 1, "Sampled-value PII detection runs over your database"),
     "datamap.scans": ("Data map scans", "scans", "meter", False, 1, "Rebuilds of the data map from the database schema and logs"),
     "incidents": ("Incidents opened", "incidents", "meter", False, 1, "Incidents reported by hand, from signals or by auto-open detectors"),
     "api.requests": ("API requests", "requests", "meter", False, 1000, "Authenticated requests to the service"),
@@ -3424,13 +3437,13 @@ def _dm_compute(ctx, flows, actor, started, log_rows, truncated, since):
         mode_txt = " (mode %s)" % mode.group(1) if mode else ""
         detected["razorpay"] = f"{rzp.get('service')} logs Razorpay events{mode_txt}, last {(rzp.get('logged_at') or '')[:10]}"
     if DB.host():
-        detected["supabase-shop" if DB.kind == "supabase" else "database-host"] = f"The shop database is hosted at {DB.host()}"
+        detected["supabase-shop" if DB.kind == "supabase" else "database-host"] = f"{CLIENT_NAME}'s database is hosted at {DB.host()}"
     if AUTH_URL:
         detected["supabase-logs"] = f"Application logs are stored at {urllib.parse.urlparse(AUTH_URL).hostname}"
     procs = [dict(p) for p in cfg.get("processors") or []]
     if AI_KEY and not any(p["id"] == "ai-provider" for p in procs):
         procs.append({"id": "ai-provider", "name": "Groq" if "groq" in AI_BASE else "xAI", "role": "AI assistant for the compliance team", "purposes": [],
-                      "data_categories": [], "country": "", "dpa": None, "notes": "Receives questions and masked summaries from this dashboard; no customer records."})
+                      "data_categories": [], "country": "", "dpa": None, "notes": f"Receives questions and masked summaries from this dashboard; no {_p1} records."})
     if AI_KEY:
         detected["ai-provider"] = "GROK_API_KEY is set: the AI assistant is on"
     all_personal = sorted({c for t in tables.values() for c in t["categories"]})
@@ -3457,7 +3470,7 @@ def _dm_compute(ctx, flows, actor, started, log_rows, truncated, since):
         if not t["purposes"]:
             gap("no_purpose", t["table"], "high", f"{t['table']} holds personal data with no declared purpose",
                 f"{len(t['personal'])} personal column(s) ({cats}){rows_txt}; no purpose in the consent policy or the declarations covers it.",
-                "DPDP Act s.5(1), s.6(1) · purpose limitation", "Declare the purpose it serves (Declarations → Tables), tell customers in the notice, or stop collecting it.", f"t:{t['table']}")
+                "DPDP Act s.5(1), s.6(1) · purpose limitation", f"Declare the purpose it serves (Declarations → Tables), tell {_pn} in the notice, or stop collecting it.", f"t:{t['table']}")
         if not t["retention"]:
             gap("no_retention", t["table"], "medium", f"{t['table']} has no retention rule",
                 f"Personal data ({cats}) is kept with no deadline.", "DPDP Act s.8(7) · erase when the purpose is served",
@@ -3566,7 +3579,7 @@ def _dm_compute(ctx, flows, actor, started, log_rows, truncated, since):
         mine = [t for t in tables.values() if pid in t["purposes"]]
         svcs = sorted({s for t in mine for s in by_table_services[t["table"]]} | {s for s, v in services.items() if pid in v["purposes"]})
         ropa.append({"purpose": pid, "name": p["name"], "description": p.get("description", ""), "legal_basis": p.get("legal_basis"), "consent_type": p.get("consent_type"),
-                     "principals": "Customers", "declared_categories": p.get("data_categories") or [],
+                     "principals": _PN, "declared_categories": p.get("data_categories") or [],
                      "found_categories": sorted({c for t in mine for c in t["categories"]} - {"identifier"}),
                      "tables": [t["table"] for t in mine], "services": svcs,
                      "recipients": [{"name": x["name"], "role": x.get("role"), "country": x.get("country"), "dpa": x.get("dpa")} for x in procs if pid in (x.get("purposes") or [])],
@@ -3578,7 +3591,7 @@ def _dm_compute(ctx, flows, actor, started, log_rows, truncated, since):
     off = [f for f in flow_list if f["personal"] and not f["in_purpose"]]
     if orphan or off:
         ropa.append({"purpose": None, "name": "Not covered by a declared purpose", "description": "Personal data held or used without a purpose: see the gaps.",
-                     "legal_basis": None, "consent_type": None, "principals": "Customers", "declared_categories": [],
+                     "legal_basis": None, "consent_type": None, "principals": _PN, "declared_categories": [],
                      "found_categories": sorted({c for t in orphan for c in tables[t]["categories"]} | {c for f in off for c in f["categories"]} - {"identifier"}),
                      "tables": sorted(set(orphan) | {f["table"] for f in off}), "services": sorted({f["service"] for f in off}), "recipients": [], "retention": [],
                      "safeguards": [], "gaps": [g["id"] for g in gaps if g["kind"] in ("no_purpose", "purpose_gap")]})

@@ -208,6 +208,7 @@ const Setup = (() => {
                 <svg class="setup-step-icon"><use href="#${s.icon}"/></svg>
               </${stepTag}>`).join("")}
           </div>
+          <p class="setup-now" aria-live="polite">Step ${S.step + 1} of ${ST().length}: <b>${esc(ST()[S.step].title)}</b></p>
           ${S.edit ? `<h2>Edit setup: ${esc(S.draft.client.name)} <span class="cp-tag">version ${S.version} live</span>${S.edited ? ' <span class="cp-tag warn">saved edit, not applied</span>' : ""}</h2>
               <p class="muted">Changes are saved as you go but change nothing until you apply them on the last step. Each apply is a new version you can roll back.</p>`
             : `<h2>Set up a client${S.draft.client.name ? `: ${esc(S.draft.client.name)}` : ""}${MOCK ? ' <span class="cp-tag">demo data</span>' : ""}</h2>`}
@@ -222,6 +223,9 @@ const Setup = (() => {
         </footer>
       </div>`;
     const id = ST()[S.step].id;
+    // On a narrow screen the progress row scrolls: keep the current step in view.
+    const cur = el.querySelector(".setup-progress .active"), row = cur?.parentElement;
+    if (cur && row.scrollWidth > row.clientWidth) row.scrollLeft = cur.offsetLeft - row.clientWidth / 2 + cur.offsetWidth / 2;
     if (noScan() && SCAN_STEPS[id]) { $("stepBody").innerHTML = noScanNote(SCAN_STEPS[id]); return; }
     $("stepBody").innerHTML = steps[id]();
     if (id === "connect") renderDbFields($("dbKind").value);
@@ -1271,6 +1275,8 @@ Content-Type: application/x-ndjson</pre>
         <p class="muted">Every apply and rollback is kept. Rolling back makes an older version live again as a new version, so nothing is lost.</p></header>
       <div class="setup-content">${!v ? `<div class="setup-loading"><svg class="spin"><use href="#i-pulse"/></svg><p>Loading versions…</p></div>`
         : v.error ? `<div class="panel setup-error" role="alert">${esc(v.error)}</div>`
+        : !v.versions.length ? `<ol class="ver-list"><li class="panel ver live"><div class="ver-head"><b>Version 1</b> <span class="rt-pill ok">Live</span></div>
+            <p>The setup as it was activated. It hasn't been edited yet: each apply adds a version here, and you can roll back to any of them.</p></li></ol>`
         : `<ol class="ver-list">${v.versions.map((x) => `<li class="panel ver${x.version === v.current ? " live" : ""}">
             <div class="ver-head"><b>Version ${x.version}</b>${x.version === v.current ? ' <span class="rt-pill ok">Live</span>' : ""}
               <span class="muted">${esc(atText(x.at))}${x.by ? ` · ${esc(x.by)}` : ""}</span>

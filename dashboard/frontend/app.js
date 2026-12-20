@@ -44,6 +44,13 @@ function term(form, opts = {}) { // "singular" | "plural"
   const w = CLIENT?.principal_label?.[form] || (form === "singular" ? "Customer" : "Customers");
   return opts.lower ? w.toLowerCase() : w;
 }
+// Words in the page's own HTML that name the client's people (<span data-term="plural">, "singular-lower", …).
+function applyTerms() {
+  document.querySelectorAll("[data-term]").forEach((el) => {
+    const [form, lower] = el.dataset.term.split("-");
+    el.textContent = term(form, { lower: lower === "lower" });
+  });
+}
 // Shared with the page modules (Breach, Consent, Retention) so they use the client's own words.
 window.Term = term;
 window.getClient = () => CLIENT;
@@ -196,6 +203,7 @@ async function signedIn(s, silent = false) {
   $("loginView").hidden = true; $("appView").hidden = false;
   // Load client profile (for dynamic labels) — wait for it before first draw
   await loadClient();
+  applyTerms();
   // Profile, role and saved preferences (theme, start page, live updates).
   const start = Account.init();
   // First run: no client is set up yet, so only the Setup wizard works (the server refuses everything else).

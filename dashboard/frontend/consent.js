@@ -34,13 +34,13 @@ const Consent = (() => {
 
   /* Rule templates: group, wording, defaults. */
   const TEMPLATES = {
-    notice_required: { group: "Consent", short: "No notice", label: "Notice required", name: "Processing without an accepted privacy notice", sev: "high", ref: "DPDP Act 2023 · s.5, s.6", params: () => ({ notice: P().notices[0]?.id || "" }), desc: "Processing for a customer who never accepted a notice." },
+    notice_required: { group: "Consent", short: "No notice", label: "Notice required", name: "Processing without an accepted privacy notice", sev: "high", ref: "DPDP Act 2023 · s.5, s.6", params: () => ({ notice: P().notices[0]?.id || "" }), get desc() { return `Processing for a ${term("singular", { lower: true })} who never accepted a notice.`; } },
     before_consent: { group: "Consent", short: "Before consent", label: "Processing before consent", name: "Processing before consent was given", sev: "high", ref: "DPDP Act 2023 · s.6(1)", params: () => ({ grace_seconds: 60 }), desc: "Processing that happened before the recorded consent time." },
     opt_in_required: { group: "Consent", short: "No opt-in", label: "Opt-in required", name: "Opt-in purpose without consent", sev: "critical", ref: "DPDP Act 2023 · s.6(1), s.6(6)", params: () => ({}), desc: "Opt-in purposes (like marketing) used without an opt-in." },
-    notice_outdated: { group: "Consent", short: "Outdated notice", label: "Outdated notice", name: "Consent given to an outdated notice", sev: "medium", ref: "DPDP Rules 2025 · Rule 3", params: () => ({ notice: P().notices[1]?.id || P().notices[0]?.id || "" }), desc: "Customers who accepted an older version of a notice." },
-    after_erasure: { group: "Consent", short: "After erasure", label: "Processing after erasure request", name: "Processing after an erasure request", sev: "critical", ref: "DPDP Act 2023 · s.8(7), s.12(3)", params: () => ({ grace_seconds: 120 }), desc: "Processing after a customer asked to be erased." },
+    notice_outdated: { group: "Consent", short: "Outdated notice", label: "Outdated notice", name: "Consent given to an outdated notice", sev: "medium", ref: "DPDP Rules 2025 · Rule 3", params: () => ({ notice: P().notices[1]?.id || P().notices[0]?.id || "" }), get desc() { return `${term("plural")} who accepted an older version of a notice.`; } },
+    after_erasure: { group: "Consent", short: "After erasure", label: "Processing after erasure request", name: "Processing after an erasure request", sev: "critical", ref: "DPDP Act 2023 · s.8(7), s.12(3)", params: () => ({ grace_seconds: 120 }), get desc() { return `Processing after a ${term("singular", { lower: true })} asked to be erased.`; } },
     undeclared_purpose: { group: "Purpose", short: "No declared purpose", label: "Undeclared purpose", name: "Processing for an undeclared purpose", sev: "high", ref: "DPDP Act 2023 · s.5(1), s.6(1)", params: () => ({}), desc: "Processing that matches none of the declared purposes." },
-    unknown_principal: { group: "Records", short: "Unknown customer", label: "Unknown data principal", name: "Processing not linked to a known data principal", sev: "medium", ref: "DPDP Act 2023 · s.8(1)", params: () => ({}), desc: "Rows that can't be tied to a customer record." },
+    unknown_principal: { group: "Records", get short() { return `Unknown ${term("singular", { lower: true })}`; }, label: "Unknown data principal", name: "Processing not linked to a known data principal", sev: "medium", ref: "DPDP Act 2023 · s.8(1)", params: () => ({}), get desc() { return `Rows that can't be tied to a ${term("singular", { lower: true })} record.`; } },
     signup_gate: { group: "Consent", short: "Sign-up gate failed", label: "Mandatory acceptance at sign-up", name: "Account created after acceptance became mandatory, with no acceptance recorded", sev: "critical", ref: "DPDP Act 2023 · s.5, s.6", params: () => ({}), desc: "Accounts that signed up after the mandatory notice went live but have no acceptance on record: the sign-up gate failed or didn't save." },
     legacy_reacceptance: { group: "Consent", short: "Existing account", label: "Existing accounts to re-accept", name: "Existing accounts that haven't accepted the mandatory notice yet", sev: "low", ref: "DPDP Act 2023 · s.5(2)", params: () => ({}), desc: "Accounts created before acceptance became mandatory. Show them the notice at their next sign-in." },
     inventory_drift: { group: "Records", short: "Inventory drift", label: "Inventory drift", name: "Consent records differ from the declared inventory", sev: "medium", ref: "DPDP Act 2023 · s.5, s.8(1)", params: () => ({ tables: ["customers"] }), desc: "Database columns that differ from the declared inventory." },
@@ -256,7 +256,7 @@ const Consent = (() => {
             const pr = principals.get(e.principal);
             const del = Math.min(...[ts(get(pr, "deletion_requested_at")), ts(get(pr, "erased_at"))].filter((x) => !isNaN(x)));
             if (!pr || !isFinite(del) || isNaN(ts(e.at))) continue;
-            if (ts(e.at) > del + grace) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: `${where(e)} on ${ist(e.at)}, after the customer asked for erasure on ${ist(new Date(del))}.` });
+            if (ts(e.at) > del + grace) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: `${where(e)} on ${ist(e.at)}, after the ${term("singular", { lower: true })} asked for erasure on ${ist(new Date(del))}.` });
           }
           break;
         }
@@ -264,8 +264,8 @@ const Consent = (() => {
           for (const e of events) {
             if (e.principal != null && principals.has(e.principal)) continue;
             add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: e.principal == null
-              ? `${where(e)} cannot be linked to any customer, so its consent cannot be checked.`
-              : `${where(e)} belongs to customer #${e.principal}, who has no profile record.` });
+              ? `${where(e)} cannot be linked to any ${term("singular", { lower: true })}, so its consent cannot be checked.`
+              : `${where(e)} belongs to ${term("singular", { lower: true })} #${e.principal}, who has no profile record.` });
           }
           break;
         }
@@ -293,7 +293,7 @@ const Consent = (() => {
           for (const t of tables) {
             const live = (schema[t] || []).map((c) => c.name);
             const declared = (policy.inventory || {})[t] || [];
-            if (!live.length) { add(rule, { principal: null, purpose: "", at: null, table: t, detail: `Table ${t} was not found in the shop database.` }); continue; }
+            if (!live.length) { add(rule, { principal: null, purpose: "", at: null, table: t, detail: `Table ${t} was not found in your database.` }); continue; }
             for (const c of declared.filter((c) => !live.includes(c))) add(rule, { principal: null, purpose: "", at: null, table: t, kind: "missing", detail: `Declared column ${t}.${c} is missing from the database (renamed or removed).` });
             for (const c of live.filter((c) => !declared.includes(c))) add(rule, { principal: null, purpose: "", at: null, table: t, kind: "extra", detail: `Column ${t}.${c} exists in the database but is not in the declared inventory.` });
             if (t === (policy.principal?.table || "customers")) {
@@ -377,7 +377,7 @@ const Consent = (() => {
       case "notice_required": {
         const nt = pol.notices.find((x) => x.id === p.notice), mand = nt?.capture === "mandatory_signup";
         const after = items.some((f) => f.origin === "after");
-        if (mand) return { ...base, title: after ? `${who} signed up after the ${noticeName} became mandatory, yet ${k === 1 ? "has" : "have"} no acceptance and ${k === 1 ? "was" : "were"} processed` : `${who} (existing ${k === 1 ? "account" : "accounts"}) used the shop after the ${noticeName} became mandatory, without accepting it`,
+        if (mand) return { ...base, title: after ? `${who} signed up after the ${noticeName} became mandatory, yet ${k === 1 ? "has" : "have"} no acceptance and ${k === 1 ? "was" : "were"} processed` : `${who} (existing ${k === 1 ? "account" : "accounts"}) ${k === 1 ? "was" : "were"} active after the ${noticeName} became mandatory, without accepting it`,
           impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
           what: `Their ${joinList(acts)} after ${istShort(nt.since)} IST were processed with no acceptance on record.`,
           why: after ? "Acceptance is mandatory at sign-up, so this should be impossible: the sign-up flow let them through, or didn't save the acceptance." : "These accounts existed before acceptance became mandatory. Once they come back, they must see and accept the notice before more processing.",
@@ -513,7 +513,7 @@ const Consent = (() => {
     return `
       <div class="cp-health${g ? " with-gate" : ""}">
         <div class="panel cp-hcard">
-          <div class="cp-hhead"><b>${num(by("valid").length)} of ${num(cov.length)}</b><span>customers have accepted${g ? "; " + (attention ? `<b class="cp-red">${num(attention)}</b> need action` : "nobody needs action") : ""}</span></div>
+          <div class="cp-hhead"><b>${num(by("valid").length)} of ${num(cov.length)}</b><span>${term("plural", { lower: true })} have accepted${g ? "; " + (attention ? `<b class="cp-red">${num(attention)}</b> need action` : "nobody needs action") : ""}</span></div>
           <div class="cp-hbar" role="img" aria-label="${groups.map(([, l, t]) => `${l.length} ${t}`).join(", ")}">${groups.map(([, l, , cls]) => seg(l.length, cls)).join("")}</div>
           <div class="cp-hlegend">${groups.map(([k, l, t, cls]) => `<button data-cust-filter="${k === "legacy_active" ? "legacy" : k === "gate_failure" ? (g ? "gate_failure" : "action") : k}"><i class="cp-dot ${cls}"></i><b>${num(l.length)}</b> ${esc(t)}${esc(ids(l))}</button>`).join("")}</div>
         </div>
@@ -548,7 +548,7 @@ const Consent = (() => {
   /* ---------------- Customers ---------------- */
   const STATUS = {
     valid: ["Accepted", "ok", "Accepted every required notice, current version"],
-    legacy: ["Existing account · re-accept at next sign-in", "info", "Signed up before acceptance became mandatory; hasn't used the shop since"],
+    legacy: ["Existing account · re-accept at next sign-in", "info", "Signed up before acceptance became mandatory; hasn't been active since"],
     legacy_active: ["Existing account · active without re-accepting", "bad", "Signed up before acceptance became mandatory and has been processed since, without accepting"],
     unsaved: ["Acceptance not saved", "warn", "Accepted one notice, but a mandatory one has no record: the website didn't save it"],
     stale: ["Needs re-consent (new version)", "warn", "Accepted an older version of a notice"],
@@ -584,10 +584,10 @@ const Consent = (() => {
         const list = custFiltered(), i = list.findIndex((c) => c.id === sel.id);
         const prev = i > 0 ? list[i - 1] : null, next = i >= 0 && i < list.length - 1 ? list[i + 1] : null;
         return `<div class="cp-crumbs">
-            <button class="link" data-act="cust-back">← All customers</button>
+            <button class="link" data-act="cust-back">← All ${term("plural", { lower: true })}</button>
             ${i >= 0 ? `<span class="cp-pager"><span>${num(i + 1)} of ${num(list.length)}</span>
-              <button class="btn ghost sm" data-cust="${prev ? esc(prev.id) : ""}" ${prev ? "" : "disabled"} aria-label="Previous customer">Previous</button>
-              <button class="btn ghost sm" data-cust="${next ? esc(next.id) : ""}" ${next ? "" : "disabled"} aria-label="Next customer">Next</button></span>` : ""}
+              <button class="btn ghost sm" data-cust="${prev ? esc(prev.id) : ""}" ${prev ? "" : "disabled"} aria-label="Previous ${term("singular", { lower: true })}">Previous</button>
+              <button class="btn ghost sm" data-cust="${next ? esc(next.id) : ""}" ${next ? "" : "disabled"} aria-label="Next ${term("singular", { lower: true })}">Next</button></span>` : ""}
           </div>${customerDetail(sel)}`;
       }
       C.custView = "list";
@@ -660,7 +660,7 @@ const Consent = (() => {
     const q = C.custQuery.trim();
     if (!q) { C.lookup = null; return render(); }
     if (/^#?\d{1,9}$/.test(q)) return render(); // customer number: filtered locally
-    if (!lookupLike(q)) { toast("Type a customer number, a full email address, or a phone number with at least 10 digits."); return; }
+    if (!lookupLike(q)) { toast(`Type a ${term("singular", { lower: true })} number, a full email address, or a phone number with at least 10 digits.`); return; }
     C.lookupBusy = true; render();
     try {
       const r = await api(`/api/customers/lookup?q=${encodeURIComponent(q)}`);
@@ -795,7 +795,7 @@ const Consent = (() => {
       <div>
         <div class="cp-list-head flat"><h3>Evidence</h3><button class="btn ghost" data-act="csv-issue">Export CSV</button></div>
         <div class="cp-tablewrap"><table class="cp-evidence">
-          <thead><tr>${isDrift ? "<th>Table</th><th>Difference</th>" : `<th>Time (IST)</th><th>Customer</th><th>Event</th><th>Purpose</th><th>${i.rule.type === "before_consent" ? "Before consent by" : "Detail"}</th>`}</tr></thead>
+          <thead><tr>${isDrift ? "<th>Table</th><th>Difference</th>" : `<th>Time (IST)</th><th>${esc(term("singular"))}</th><th>Event</th><th>Purpose</th><th>${i.rule.type === "before_consent" ? "Before consent by" : "Detail"}</th>`}</tr></thead>
           <tbody>${rows.map((f) => isDrift
             ? `<tr><td><code>${esc(f.table)}</code></td><td>${esc(f.detail)}</td></tr>`
             : `<tr><td class="nowrap">${f.at ? esc(istShort(f.at)) : "—"}</td><td class="nowrap">${f.principal != null ? `<button class="link" data-cust-go="${esc(f.principal)}">#${esc(f.principal)}</button>` : "—"}</td>
@@ -930,7 +930,7 @@ const Consent = (() => {
     const idx = temp.rules.findIndex((r) => r.id === clean.id);
     if (idx >= 0) temp.rules[idx] = { ...clean, enabled: true }; else temp.rules.push({ ...clean, enabled: true });
     const n = evaluate(temp, C.schema, C.data).findings.filter((x) => x.rule === clean.id).length;
-    const unit = rule.type === "inventory_drift" ? "difference" : rule.type === "notice_outdated" ? "customer" : "event";
+    const unit = rule.type === "inventory_drift" ? "difference" : rule.type === "notice_outdated" ? term("singular", { lower: true }) : "event";
     form.querySelector(".cp-preview").textContent = n ? `With these settings: flags ${plural(n, unit)}` : "With these settings: nothing is flagged";
   }
   function applyRule(form) {
@@ -966,7 +966,7 @@ const Consent = (() => {
   }
   function activitiesHtml() {
     const pol = P();
-    return sectionHead("Which shop tables count as processing, whose data each row is, and which purpose it serves.", "add-activity", "Add source") +
+    return sectionHead("Which of your tables count as processing, whose data each row is, and which purpose it serves.", "add-activity", "Add source") +
       `<div class="cp-tablewrap"><table class="cp-table"><thead><tr><th>Source</th><th>Table</th><th>Purpose</th><th>Rows</th><th></th></tr></thead><tbody>${pol.activities.map((a, i) => {
         const d = C.data?.activities[a.id];
         const purpose = a.type_column ? Object.entries(a.type_map || {}).map(([v, p]) => `<code>${esc(v)}</code> → ${esc(purposeName(p))}`).join("<br>") || '<span class="muted">not mapped</span>' : esc(purposeName(a.purpose));
@@ -977,7 +977,7 @@ const Consent = (() => {
   }
   function noticesHtml() {
     const pol = P();
-    return sectionHead("The notices a customer accepts, how they're collected, and the version that is current. A notice that is mandatory at sign-up can't be skipped: accounts created after it went live must have it, and older accounts are asked at their next sign-in.", "add-notice", "Add notice") +
+    return sectionHead(`The notices a ${term("singular", { lower: true })} accepts, how they're collected, and the version that is current. A notice that is mandatory at sign-up can't be skipped: accounts created after it went live must have it, and older accounts are asked at their next sign-in.", "add-notice", "Add notice`) +
       `<div class="cp-tablewrap"><table class="cp-table"><thead><tr><th>Notice</th><th>How it's collected</th><th>Recorded in</th><th>Current version</th><th>Required</th><th></th></tr></thead><tbody>${pol.notices.map((n, i) => `
         <tr><td><b>${esc(n.name)}</b></td><td>${n.capture === "mandatory_signup" ? `<span class="cp-pill ok">Mandatory at sign-up</span><small>since ${esc(n.since ? ist(n.since) : "–")}</small>` : `<span class="muted">${esc(CAPTURE[n.capture] || "Asked after sign-up")}</span>`}</td>
         <td>${esc(FIELD_LABEL[n.field] || n.field)}<small><code>${esc([].concat(pol.field_map[n.field] || "not mapped").join(" · "))}</code></small></td>
@@ -1106,16 +1106,16 @@ const Consent = (() => {
     const values = [...new Set((C.data?.activities[cur.id]?.rows || []).map((r) => r[cur.type_column]).filter((x) => x != null))];
     openForm(i == null ? "Add processing source" : "Edit processing source", [
       { key: "name", label: "Name", required: true, help: "Plural, e.g. Orders" },
-      { key: "table", label: "Shop table", type: "select", options: tableOptions(), required: true },
-      { key: "principal_column", label: "Column with the customer id", required: true, help: "e.g. customer_id, recipient_id" },
+      { key: "table", label: "Table", type: "select", options: tableOptions(), required: true },
+      { key: "principal_column", label: `Column with the ${term("singular", { lower: true })} id`, required: true, help: "e.g. customer_id, recipient_id" },
       { key: "time_column", label: "Column with the processing time", required: true, help: "e.g. created_at" },
       { key: "purpose", label: "Purpose (when every row has the same purpose)", type: "select", options: purposeOptions("— decided by a type column —") },
       { key: "type_column", label: "Type column (optional)", help: "Column whose value decides the purpose, e.g. type" },
       { key: "type_map", label: "Type → purpose", type: "textarea", rows: 4, help: `One per line as VALUE=purpose_id.${values.length ? ` Values seen: ${values.join(", ")}` : ""}` },
-      { key: "via_column", label: "If the customer id is empty, follow this column (optional)", help: "e.g. order_id" },
+      { key: "via_column", label: `If the ${term("singular", { lower: true })} id is empty, follow this column (optional)`, help: "e.g. order_id" },
       { key: "via_table", label: "…into this table", type: "select", options: [["", "—"], ...tableOptions()] },
       { key: "via_key", label: "…matching this column", help: "e.g. id" },
-      { key: "via_principal", label: "…and read the customer id from", help: "e.g. customer_id" },
+      { key: "via_principal", label: `…and read the ${term("singular", { lower: true })} id from`, help: "e.g. customer_id" },
     ], { ...cur, type_map: mapText, via_column: cur.principal_via?.column, via_table: cur.principal_via?.table, via_key: cur.principal_via?.key, via_principal: cur.principal_via?.principal_column }, (v) => {
       const map = {};
       for (const line of String(v.type_map).split("\n").map((s) => s.trim()).filter(Boolean)) {
@@ -1129,7 +1129,7 @@ const Consent = (() => {
       for (const k of ["principal_column", "time_column", "type_column"]) if (v[k] && !cols.includes(v[k])) return `Column "${v[k]}" does not exist in ${v.table}.`;
       let principal_via = null;
       if (v.via_column || v.via_table) {
-        if (!(v.via_column && v.via_table && v.via_key && v.via_principal)) return "Fill in all four linked-customer fields, or leave them all empty.";
+        if (!(v.via_column && v.via_table && v.via_key && v.via_principal)) return `Fill in all four linked-${term("singular", { lower: true })} fields, or leave them all empty.`;
         if (!cols.includes(v.via_column)) return `Column "${v.via_column}" does not exist in ${v.table}.`;
         const lc = (C.schema[v.via_table] || []).map((c) => c.name);
         for (const k of [v.via_key, v.via_principal]) if (!lc.includes(k)) return `Column "${k}" does not exist in ${v.via_table}.`;
@@ -1146,7 +1146,7 @@ const Consent = (() => {
     openForm(i == null ? "Add notice" : "Edit notice", [
       { key: "name", label: "Name", required: true },
       { key: "field", label: "Consent field that records the accepted version", type: "select", options: FIELD_KEYS.map((k) => [k, FIELD_LABEL[k]]) },
-      { key: "current_version", label: "Current version", required: true, help: "Customers on any other version need to re-consent." },
+      { key: "current_version", label: "Current version", required: true, help: `${term("plural")} on any other version need to re-consent.` },
       { key: "required", label: "Required for consent-based processing", type: "checkbox" },
       { key: "capture", label: "How it's collected", type: "select", options: [["mandatory_signup", "Mandatory at sign-up (can't create an account without it)"], ["prompted", "Asked after sign-up"]] },
       { key: "since_local", label: "Mandatory since (IST)", type: "datetime-local", help: "Accounts created before this are existing accounts: they're asked at their next sign-in, not counted as violations." },

@@ -30,7 +30,7 @@ const Account = (() => {
     "policy.save": ["Saved consent policy", "✎"], "policy.restore": ["Restored consent policy", "↺"], "retention.save": ["Saved retention schedule", "✎"], "retention.restore": ["Restored retention schedule", "↺"],
     "breach.save": ["Saved breach detectors", "✎"], "breach.restore": ["Restored breach detectors", "↺"], "incident.create": ["Reported an incident", "⚑"], "incident.update": ["Updated an incident", "⚑"],
     "signal.link": ["Linked a breach signal", "⚑"], "signal.dismiss": ["Dismissed a breach signal", "✕"], "signal.reopen": ["Reopened a breach signal", "↺"], "ai.ask": ["Asked the AI", "✦"],
-    "customer.lookup": ["Looked up a customer", "⌕"], "iam.user.create": ["Added a user", "+"], "iam.user.update": ["Changed a user", "⚙"], "iam.user.delete": ["Removed a user", "−"],
+    "customer.lookup": ["Looked up a person", "⌕"], "iam.user.create": ["Added a user", "+"], "iam.user.update": ["Changed a user", "⚙"], "iam.user.delete": ["Removed a user", "−"],
     "iam.user.access": ["Changed a user's access", "🔑"], "iam.policy.save": ["Saved a policy", "📜"], "iam.policy.delete": ["Deleted a policy", "📜"], "iam.group.save": ["Saved a group", "👥"], "iam.group.delete": ["Deleted a group", "👥"],
     "access.denied": ["Access denied", "⛔"],
   };

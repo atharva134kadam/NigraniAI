@@ -43,7 +43,7 @@ const Breach = (() => {
   const CATS = {
     confidentiality: { label: "Confidentiality", desc: "Disclosed, accessed or copied without authorisation" },
     integrity: { label: "Integrity", desc: "Altered or destroyed without authorisation" },
-    availability: { label: "Availability", desc: "Lost, or customers lost access to it" },
+    availability: { label: "Availability", get desc() { return `Lost, or ${term("plural", { lower: true })} lost access to it`; } },
   };
   const SEVS = ["low", "medium", "high", "critical"];
   const STATUS = {
@@ -59,7 +59,7 @@ const Breach = (() => {
   const OBL = {
     cert_in: { label: "CERT-In report", law: "CERT-In Directions 2022 · within 6 hours", hours: "cert_in_hours", who: "CERT-In (incident@cert-in.org.in)" },
     board_initial: { label: "Initial intimation to the Board", law: "Rule 7(2)(a) · without delay", hours: "board_initial_hours", who: "Data Protection Board of India" },
-    principals: { label: "Notice to affected customers", law: "Rule 7(1) · without delay", hours: "principals_hours", who: "each affected Data Principal" },
+    principals: { get label() { return `Notice to affected ${term("plural", { lower: true })}`; }, law: "Rule 7(1) · without delay", hours: "principals_hours", who: "each affected Data Principal" },
     board_report: { label: "Detailed report to the Board", law: "Rule 7(2)(b) · within 72 hours", hours: "board_report_hours", who: "Data Protection Board of India" },
   };
   const OPS = { eq: "is", neq: "is not", gt: "is above", gte: "is at least", lt: "is below", lte: "is at most", in: "is one of", is: "is", has: "contains" };
@@ -81,7 +81,7 @@ const Breach = (() => {
   // The anomaly model (server-side Isolation Forest) reports its signals as detector "ML".
   const ML = "ML";
   const ML_DET = { id: ML, name: "Unusual activity (ML model)", source: "activity_logs", group_by: "service", category: "confidentiality", severity: "medium", enabled: true,
-    why: "The anomaly model learned what normal looks like for each service from the logs, and this stretch is far outside it. Nobody wrote a rule for it, so it can catch patterns the detectors miss: a quiet scrape of customer records, unusual sign-in failures, or a service misbehaving.",
+    why: "The anomaly model learned what normal looks like for each service from the logs, and this stretch is far outside it. Nobody wrote a rule for it, so it can catch patterns the detectors miss: a quiet scrape of people's records, unusual sign-in failures, or a service misbehaving.",
     steps: ["Read the reasons: which measures are above normal, and by how much", "Open the log lines and check who or what caused them", "If personal data may have been accessed, lost or exposed, open an incident; otherwise dismiss with a reason"],
     ref: "DPDP Act 2023 · s.8(5) reasonable security safeguards" };
   // PII detection v2 reports unmasked personal data found in stored log lines as detector "PII".
