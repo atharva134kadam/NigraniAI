@@ -111,6 +111,52 @@ public final class IngestService {
         return new Outcome(rows.isEmpty() ? 400 : 202, rows.size(), rejected, null);
     }
 
+    /** One line the log service fetched itself (the Supabase puller): already mapped, with a fixed id. */
+    public record Pulled(ObjectNode mapped, boolean database, String source, String id) {}
+
+    /**
+     * Check, mask and queue lines the service fetched itself. Returns how many were queued; a line that fails
+     * its checks is skipped (its reason in {@code rejected}). Throws if Kafka did not confirm every line, so
+     * the caller keeps its place and fetches them again. Fixed ids make a line fetched twice stored once.
+     */
+    public int queue(String clientId, List<Pulled> lines, List<Reject> rejected) throws IOException {
+        return queue(clientId, lines, rejected, Instant.now());
+    }
+
+    /** As above, with the time the lines are accepted (the puller's clock). */
+    public int queue(String clientId, List<Pulled> lines, List<Reject> rejected, Instant now) throws IOException {
+        List<ProducerRecord<String, String>> recs = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            Pulled p = lines.get(i);
+            try {
+                ObjectNode row = p.database() ? DbValidator.finish(p.mapped(), now, p.source()) : LogValidator.finish(p.mapped(), now, p.source());
+                row.put("id", p.id());
+                ProducerRecord<String, String> rec = new ProducerRecord<>(topic, clientId, row.toString());
+                rec.headers().add(CLIENT_HEADER, clientId.getBytes(StandardCharsets.UTF_8));
+                rec.headers().add(TABLE_HEADER, (p.database() ? DATABASE : ACTIVITY).getBytes(StandardCharsets.UTF_8));
+                recs.add(rec);
+            } catch (LogValidator.Rejected e) {
+                rejected.add(new Reject(i, e.getMessage()));
+            }
+        }
+        List<Future<RecordMetadata>> sent = new ArrayList<>(recs.size());
+        try {
+            for (ProducerRecord<String, String> r : recs) sent.add(producer.send(r));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            for (Future<RecordMetadata> f : sent) f.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            throw new IOException("the log queue is unavailable", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+        synchronized (this) {
+            acceptedTotal += recs.size();
+            rejectedTotal += rejected.size();
+        }
+        return recs.size();
+    }
+
     public synchronized long acceptedTotal() { return acceptedTotal; }
 
     public synchronized long rejectedTotal() { return rejectedTotal; }

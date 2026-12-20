@@ -19,8 +19,12 @@ import java.util.Optional;
  * The clients allowed to send logs (config/clients.json):
  * <pre>
  * { "clients": [ { "client_id": "shopsmart", "key_sha256": "…", "rate_limit_per_sec": 2000,
- *                  "mapping_file": "mappings/shopsmart.json" } ] }
+ *                  "mapping_file": "mappings/shopsmart.json",
+ *                  "supabase": { "project_ref": "abcd…", "token_env": "NIGRANI_SUPABASE_TOKEN_SHOPSMART",
+ *                                "logs": ["api", "auth", "postgres"], "every_seconds": 60, "backfill_hours": 1 } } ] }
  * </pre>
+ * The optional "supabase" block makes the log service fetch that project's logs itself (SupabasePuller). The
+ * access token is read from the named environment variable, never from this file.
  * Only the SHA-256 of each key is stored, so the file never holds a usable key. Keys are compared in
  * constant time, against every client, so timing reveals nothing.
  */
@@ -30,12 +34,19 @@ public final class ClientRegistry {
         public final String id;
         final byte[] keyHash;
         public final LogMapper mapper;
+        /** Where to fetch this client's Supabase logs, or null. */
+        public final SupabasePuller.Settings supabase;
         private final double ratePerSec;
         private double tokens;
         private long lastNanos = System.nanoTime();
 
         Client(String id, byte[] keyHash, int ratePerSec, LogMapper mapper) {
+            this(id, keyHash, ratePerSec, mapper, null);
+        }
+
+        Client(String id, byte[] keyHash, int ratePerSec, LogMapper mapper, SupabasePuller.Settings supabase) {
             this.id = id;
+            this.supabase = supabase;
             this.keyHash = keyHash;
             this.ratePerSec = ratePerSec;
             this.tokens = ratePerSec * 2.0;
@@ -74,10 +85,22 @@ public final class ClientRegistry {
             if (!hash.matches("[0-9a-f]{64}")) throw new IOException(file + ": key_sha256 of '" + id + "' must be 64 hex characters");
             int rate = c.path("rate_limit_per_sec").asInt(1000);
             LogMapper mapper = c.hasNonNull("mapping_file") ? LogMapper.load(base.resolve(c.get("mapping_file").asText())) : LogMapper.identity();
-            out.add(new Client(id, HexFormat.of().parseHex(hash), rate, mapper));
+            SupabasePuller.Settings sb = null;
+            if (c.hasNonNull("supabase")) {
+                try {
+                    sb = SupabasePuller.Settings.of(c.get("supabase"));
+                } catch (IllegalArgumentException e) {
+                    throw new IOException(file + ": supabase settings of '" + id + "': " + e.getMessage());
+                }
+            }
+            out.add(new Client(id, HexFormat.of().parseHex(hash), rate, mapper, sb));
         }
         if (out.isEmpty()) throw new IOException(file + ": no clients configured");
         return new ClientRegistry(out);
+    }
+
+    public List<Client> all() {
+        return clients;
     }
 
     /** The client whose key this is, if any. Every client is compared, whatever matches first. */
