@@ -42,7 +42,9 @@ Docker itself.
 
 ## 2. Run it
 
-From the `log-service/` folder. Windows PowerShell commands are the same unless shown.
+From the `log-service/` folder. Windows PowerShell commands are the same unless shown. This section is for a
+laptop. **For a server, use [deploy/README.md](deploy/README.md)**, which adds Kafka TLS and a password, a real
+ClickHouse password and the S3 copy.
 
 ```bash
 docker compose up -d                 # Kafka, Kafka UI, ClickHouse (first time: downloads ~1.2 GB)
@@ -252,9 +254,10 @@ Use `toDate(parseDateTime64BestEffort(logged_at))` to group by day. Without Clic
 memory. The dashboard (with `LOG_STORE=clickhouse`) shows only the last 90 days; archived days are reached
 with the query above.
 
-**Later, on a server:** point `NIGRANI_ARCHIVE_DIR` at a disk of its own, and copy the folder to S3 (for
-example `aws s3 sync data/archive s3://<bucket>/archive` nightly, with S3 Object Lock for tamper-proof
-storage). The archiver can write to S3 directly once a server is chosen.
+**On a server:** the archiver also copies every finished file and its manifest to S3 when
+`NIGRANI_ARCHIVE_S3_BUCKET` is set. Uploads are checked with MD5 and stored encrypted, and a failed copy is
+retried on the next run. When a file passes 400 days, it is deleted from S3 first and then from this disk. See
+[deploy/README.md](deploy/README.md) section 5 for the bucket, its lifecycle rule and the IAM policy.
 
 ## 8. Watching it: `/metrics` and the load test
 
@@ -305,6 +308,17 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `NIGRANI_SUPABASE_API` | `https://api.supabase.com` | Supabase Management API address |
 | the client's `token_env` | | that client's Supabase access token (Logs: read only) |
 | `NIGRANI_METRICS_TOKEN` | | if set, `GET /metrics` needs it (Bearer); if not, only this machine can read it |
+| `NIGRANI_KAFKA_SECURITY` | `PLAINTEXT` | `SASL_SSL` in production (also `SSL`, `SASL_PLAINTEXT`) |
+| `NIGRANI_KAFKA_SASL_MECHANISM` | `SCRAM-SHA-512` | or `SCRAM-SHA-256`, `PLAIN` (the production compose uses PLAIN inside TLS) |
+| `NIGRANI_KAFKA_USER` / `_PASSWORD` | | Kafka sign-in (needed with SASL) |
+| `NIGRANI_KAFKA_CA` | | PEM file of the CA that signed Kafka's certificate (not needed for a public CA) |
+| `NIGRANI_PRODUCTION` | | `1`: refuse to start with laptop settings (no Kafka TLS, ClickHouse password `nigrani-local` or under 16 characters, no metrics token) |
+| `NIGRANI_ARCHIVE_S3_BUCKET` | | turns on the S3 copy of the archive |
+| `NIGRANI_ARCHIVE_S3_REGION` | `ap-south-1` | the bucket's region |
+| `NIGRANI_ARCHIVE_S3_PREFIX` | `nigrani-archive/` | folder in the bucket |
+| `NIGRANI_ARCHIVE_S3_STORAGE_CLASS` | `STANDARD_IA` | S3 storage class |
+| `NIGRANI_ARCHIVE_S3_ENDPOINT` | | only for an S3-compatible store that isn't AWS (path-style) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | | the S3 user (put, get and delete on that prefix only); `AWS_SESSION_TOKEN` if temporary |
 
 ## 10. Code map
 
@@ -329,6 +343,9 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `Sink.java` | where rows go |
 | `ClickHouseSink.java` | batch insert into ClickHouse (each row into its table), skips ids already stored, sets refused rows aside |
 | `Archiver.java` | daily move of logs older than 90 days to `.ndjson.gz` files (both tables); removes files after 400 days and test lines after 1 day |
+| `S3Copy.java` | the archive's copy in S3: signed uploads (Signature Version 4, no AWS library), MD5-checked and encrypted |
+| `KafkaSecurity.java` | Kafka TLS and sign-in settings; the `NIGRANI_PRODUCTION` check |
+| `Dockerfile`, `deploy/` | the log service image; the production compose file, `make-secrets.sh` and the runbook |
 | `FileSink.java` | local NDJSON files (no Docker needed) |
 | `clickhouse-schema.sql` | the ClickHouse tables (created on start) |
 | `Topics.java` | creates the topic with its 7-day / 1 GB limit |
@@ -336,18 +353,22 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `Metrics.java` | the counters behind `GET /metrics` |
 | `tools/load_test.py` | the load test (section 8) |
 
-Tests: `mvn test` (88 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
-PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
+Tests: `mvn test` (98 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest,
+Kafka sign-in settings and the production check, S3 signing against AWS's published example and a fake S3), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
-lines, crashes, half-written files, removal after 400 days, test lines after 1 day).
+lines, crashes, half-written files, removal after 400 days, test lines after 1 day). Add
+`NIGRANI_TEST_S3_ENDPOINT`, `NIGRANI_TEST_S3_KEY` and `NIGRANI_TEST_S3_SECRET` for an S3-compatible store with a
+bucket `nigrani-test` to also run the S3 copy end to end: copy, retry after an outage, and removal after the keep time.
 
 ## Not done yet
 
 - **Supabase puller on a real project:** built and tested against a fake of the documented logs API; the
   first run with a real token still has to confirm the field names and time format.
-- **Archive to S3:** the archive is a local folder today (section 7); the copy to S3 comes with the
-  production server (M3-6).
+- **S3 copy and production setup on real AWS:** built and tested locally ([deploy/README.md](deploy/README.md)
+  section 7). The first real bucket and a server with at least 4 GB still need to be set up.
 - **An OpenTelemetry Collector example** next to the Fluent Bit and Vector ones.
 - **Shippers for cloud databases** that keep logs in the cloud's own log store (Amazon CloudWatch, Google
   Cloud Logging): today the shipper has to read the log file.
-- **Production Kafka:** more than one broker, TLS and authentication, before it holds real clients' logs.
+- **More than one Kafka broker:** production Kafka has TLS and a password ([deploy/](deploy/)), but it is a
+  single broker. That is fine for the pilot. Three brokers are needed before many clients depend on it.

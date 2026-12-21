@@ -6,3 +6,5 @@ data/
 config/clients.json
 .env
 *.log
+# production secrets (deploy/make-secrets.sh)
+deploy/secrets/

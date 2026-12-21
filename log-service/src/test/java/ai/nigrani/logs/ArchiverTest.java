@@ -218,6 +218,53 @@ class ArchiverTest {
         assertFalse(Files.exists(dir.resolve(client)));
     }
 
+    /**
+     * The S3 copy, against MinIO (NIGRANI_TEST_S3_ENDPOINT, e.g. http://localhost:9000, bucket nigrani-test,
+     * user/password from NIGRANI_TEST_S3_KEY / NIGRANI_TEST_S3_SECRET).
+     */
+    @Test
+    void filesAreCopiedToS3AndPrunedThereToo() throws Exception {
+        String endpoint = System.getenv("NIGRANI_TEST_S3_ENDPOINT");
+        assumeTrue(endpoint != null, "set NIGRANI_TEST_S3_ENDPOINT to run against MinIO");
+        S3Copy s3 = new S3Copy("nigrani-test", "us-east-1", "t-" + client, "STANDARD", endpoint,
+                System.getenv("NIGRANI_TEST_S3_KEY"), System.getenv("NIGRANI_TEST_S3_SECRET"), null);
+        log(100, "one");
+        log(100, "two");
+
+        Archiver.Result r = archiver().withS3(s3).run(client, false);
+        assertEquals(1, r.files());
+        assertEquals(1, r.copied());
+        assertEquals(0, r.copyPending());
+        Path gz = files(".ndjson.gz").get(0);
+        Path manifest = files(".json").get(0);
+        String gzKey = s3.key(dir.relativize(gz).toString()), mKey = s3.key(dir.relativize(manifest).toString());
+        assertEquals(Files.size(gz), s3.size(gzKey));
+        assertTrue(s3.size(mKey) > 0);
+        JsonNode m = Json.MAPPER.readTree(manifest.toFile());
+        assertEquals("copied", m.get("s3").asText());
+        assertEquals(gzKey, m.get("s3_key").asText());
+
+        // a second run copies nothing again
+        assertEquals(0, archiver().withS3(s3).run(client, false).copied());
+
+        // S3 down: the archive still works, the copy waits for the next run
+        log(101, "three");
+        S3Copy down = new S3Copy("nigrani-test", "us-east-1", "t-" + client, "STANDARD", "http://127.0.0.1:9",
+                "k", "s", null);
+        Archiver.Result r2 = archiver().withS3(down).run(client, false);
+        assertEquals(1, r2.files());
+        assertEquals(1, r2.copyPending());
+        assertEquals(1, archiver().withS3(s3).run(client, false).copied());
+
+        // past the keep time: gone from S3 first, then locally
+        Archiver old = new Archiver(ch, dir, 90, 365, Clock.offset(Clock.systemUTC(), java.time.Duration.ofDays(300))).withS3(s3);
+        Archiver.Result r3 = old.run(client, false);
+        assertEquals(2, r3.pruned());
+        assertEquals(-1, s3.size(gzKey));
+        assertEquals(-1, s3.size(mKey));
+        assertEquals(0, files(".ndjson.gz").size());
+    }
+
     @Test
     void keepingLessThanAYearIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> new Archiver(ch, dir, 90, 300, Clock.systemUTC()));

@@ -1,0 +1,8 @@
+target/
+data/
+config/clients.json
+deploy/
+shippers/
+tools/
+.env
+*.log

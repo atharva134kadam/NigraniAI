@@ -1,0 +1,114 @@
+# Production: Kafka with TLS and a password, ClickHouse with a real password, and the log service, on one server
+# with at least 4 GB of memory. Nothing listens on the network except the log service on 127.0.0.1:8095, which
+# the web server (Caddy / nginx) publishes over HTTPS. Runbook: deploy/README.md.
+#   ./make-secrets.sh                                       once: passwords + certificates
+#   docker compose -f docker-compose.prod.yml up -d --build start / update
+# Memory: Kafka ≤ 1 GB, ClickHouse ≤ 1.5 GB, log service ≤ 768 MB (about 3.3 GB at the most, 1.6 GB typical).
+name: nigrani-logs-prod
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: nigrani-prod-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # CLIENT: the log service, over TLS with a password. INTERNAL and CONTROLLER: inside this container only.
+      KAFKA_LISTENERS: CLIENT://:9094,INTERNAL://127.0.0.1:29092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: CLIENT://kafka:9094,INTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CLIENT:SASL_SSL,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENER_NAME_CLIENT_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_LISTENER_NAME_CLIENT_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required user_nigrani="${NIGRANI_KAFKA_PASSWORD:?run ./make-secrets.sh}";
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/tls/kafka.pem
+      KAFKA_SSL_KEY_PASSWORD: ${KAFKA_TLS_KEY_PASSWORD:?run ./make-secrets.sh}
+      KAFKA_SSL_ENABLED_PROTOCOLS: TLSv1.3,TLSv1.2
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 350000000
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+      - ./secrets/kafka.pem:/etc/kafka/tls/kafka.pem:ro
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: nigrani-prod-clickhouse
+    ports:
+      - "127.0.0.1:${NIGRANI_CLICKHOUSE_HOST_PORT:-8123}:8123"     # for the dashboard on this server (LOG_STORE=clickhouse); never open it to the network
+    environment:
+      CLICKHOUSE_DB: nigrani
+      CLICKHOUSE_USER: nigrani
+      CLICKHOUSE_PASSWORD: ${NIGRANI_CLICKHOUSE_PASSWORD:?run ./make-secrets.sh}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ../clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ../clickhouse/low-memory-users.xml:/etc/clickhouse-server/users.d/low-memory-users.xml:ro
+      - archive:/var/lib/clickhouse/user_files/archive:ro      # search archived logs with file('archive/…')
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user nigrani --password \"$$CLICKHOUSE_PASSWORD\" -q 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  log-service:
+    build: ..
+    image: nigrani-log-service:latest
+    container_name: nigrani-prod-log-service
+    command: ["all"]
+    ports:
+      - "127.0.0.1:${NIGRANI_HOST_PORT:-8095}:8095"     # the web server in front publishes /ingest over HTTPS
+    env_file: .env
+    environment:
+      NIGRANI_PRODUCTION: "1"     # refuses to start on laptop settings
+      NIGRANI_KAFKA: kafka:9094
+      NIGRANI_KAFKA_SECURITY: SASL_SSL
+      NIGRANI_KAFKA_SASL_MECHANISM: PLAIN
+      NIGRANI_KAFKA_USER: nigrani
+      NIGRANI_KAFKA_CA: /app/secrets/ca.pem
+      NIGRANI_CLICKHOUSE_URL: http://clickhouse:8123
+      NIGRANI_CLIENTS: /app/config/clients.json
+      KAFKA_TLS_KEY_PASSWORD: ""  # Kafka's own secret; the log service doesn't need it
+    volumes:
+      - ${NIGRANI_CONFIG_DIR:-../config}:/app/config:ro
+      - ./secrets/ca.pem:/app/secrets/ca.pem:ro
+      - service-data:/app/data
+      - archive:/app/data/archive
+    mem_limit: 768m
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  kafka-data:
+  clickhouse-data:
+  service-data:
+  archive:
