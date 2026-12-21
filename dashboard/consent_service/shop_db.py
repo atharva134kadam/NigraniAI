@@ -50,9 +50,18 @@ class ShopDB:
     def kind(self) -> str:
         return (self._kind or self.setting("DB_KIND") or "supabase").lower()
 
+    @property
+    def rest(self) -> bool:
+        """Supabase through its API (URL + key). Supabase with a database login (DB_URL) works like PostgreSQL."""
+        if self.kind != "supabase":
+            return False
+        if self._conn is not None:                      # an open connector (the wizard's dry run): a login has a db_url
+            return not getattr(self._conn, "db_url", None)
+        return not self.setting("DB_URL")
+
     def required_settings(self) -> dict:
         """{env name: value} that must be set for this kind of database."""
-        if self.kind == "supabase":
+        if self.rest:
             names = ("SUPABASE_URL", "SUPABASE_SERVICE_KEY")
         else:
             names = ("DB_URL",)
@@ -63,7 +72,7 @@ class ShopDB:
 
     def host(self) -> str | None:
         """Where the database is hosted (host name only: never a user name or password)."""
-        raw = self.setting("SUPABASE_URL") if self.kind == "supabase" else self.setting("DB_URL")
+        raw = self.setting("SUPABASE_URL") if self.rest else self.setting("DB_URL")
         try:
             return urllib.parse.urlparse(raw).hostname if raw else None
         except ValueError:
@@ -71,7 +80,7 @@ class ShopDB:
 
     def public_url(self) -> str | None:
         """For the system page: the Supabase project URL (it is not a secret); for other databases only the host."""
-        return self.setting("SUPABASE_URL").rstrip("/") if self.kind == "supabase" else self.host()
+        return self.setting("SUPABASE_URL").rstrip("/") if self.rest else self.host()
 
     # ---- the connector
     @property
@@ -98,7 +107,7 @@ class ShopDB:
             if fresh:
                 return self._schema
         c = self.conn
-        if self.kind == "supabase":                      # its connector keeps the schema until told to forget it
+        if self.rest:                                    # its connector keeps the schema until told to forget it
             c._schema_cache = c._openapi_cache = None
         raw = self._call(c.schema)
         value = {t: [{"name": col["name"], "type": col.get("type") or ""} for col in cols] for t, cols in raw.items()}
@@ -125,7 +134,7 @@ class ShopDB:
         if columns == "*" or columns is None:
             return "*", None
         cols = [c.strip() for c in columns.split(",")] if isinstance(columns, str) else list(columns)
-        if self.kind == "supabase" and not all(PLAIN_NAME.match(c) for c in cols):
+        if self.rest and not all(PLAIN_NAME.match(c) for c in cols):
             return "*", cols
         return cols, None
 
@@ -154,14 +163,8 @@ class ShopDB:
         return out
 
     def ends_with(self, table: str, columns: str, column: str, suffix: str) -> list[dict]:
-        """Rows whose `column` ends with `suffix`. Supabase does it in the database; the other connectors have
-        no 'ends with' filter yet (asked for in contract C8), so they match the usual Indian phone formats."""
-        if self.kind == "supabase":
-            data, _ = self._call(self.conn._request, urllib.parse.quote(table, safe=""),
-                                 params=[("select", columns), (column, f"like.*{suffix}")])
-            return data or []
-        forms = [suffix, f"+91{suffix}", f"91{suffix}", f"0{suffix}", f"+91 {suffix}", f"+91-{suffix}"]
-        return self.select(table, columns, [[column, "in", forms]], limit=1000)
+        """Rows whose `column` ends with `suffix` (the connectors' ends_with filter, contract C8)."""
+        return self.select(table, columns, [[column, "ends_with", suffix]], limit=1000)
 
     @staticmethod
     def legacy_where(filters):

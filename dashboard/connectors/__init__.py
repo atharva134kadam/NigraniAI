@@ -1,8 +1,8 @@
 """Connector factory: build a read-only connector from env or settings.
 
 from_env(prefix="SHOP_") reads <prefix>DB_KIND (supabase | postgres | mysql)
-plus the dialect-specific settings. Supabase keeps using the existing
-<prefix>SUPABASE_URL / <prefix>SUPABASE_SERVICE_KEY so today's .env keeps working.
+plus the dialect-specific settings. Supabase: <prefix>DB_URL (a read-only database login, recommended) or,
+as before, <prefix>SUPABASE_URL / <prefix>SUPABASE_SERVICE_KEY (the API), so today's .env keeps working.
 
 from_settings(dict) builds the same from a dict (Member 1's wizard backend).
 """
@@ -19,6 +19,11 @@ try:
     from .postgres import PostgresConnector
 except Exception:  # pragma: no cover
     PostgresConnector = None
+
+try:
+    from .supabase_db import SupabaseDBConnector
+except Exception:  # pragma: no cover
+    SupabaseDBConnector = None
 
 try:
     from .mysql import MySQLConnector
@@ -99,6 +104,9 @@ def from_env(prefix: str = "SHOP_") -> Connector:
         env.get(f"{prefix}DB_KIND") or "supabase"
     )
 
+    if kind == "supabase" and (env.get(f"{prefix}DB_URL") or "").strip():
+        return _supabase_db(env[f"{prefix}DB_URL"].strip())
+
     if kind == "supabase":
         url = _required_setting(env, f"{prefix}SUPABASE_URL")
         key = _required_setting(env, f"{prefix}SUPABASE_SERVICE_KEY")
@@ -119,6 +127,9 @@ def from_settings(settings: dict) -> Connector:
         settings.get("DB_KIND", "supabase")
     )
 
+    if kind == "supabase" and str(settings.get("DB_URL") or "").strip():
+        return _supabase_db(str(settings["DB_URL"]).strip())
+
     if kind == "supabase":
         url = _required_setting(settings, "SUPABASE_URL")
         key = _required_setting(settings, "SUPABASE_SERVICE_KEY")
@@ -128,3 +139,10 @@ def from_settings(settings: dict) -> Connector:
     db_url = _required_setting(settings, "DB_URL")
 
     return cls(db_url=db_url)
+
+
+def _supabase_db(db_url: str) -> Connector:
+    """Supabase through its database with a read-only login (connectors/supabase_db.py)."""
+    if SupabaseDBConnector is None:
+        raise _missing_driver("postgres")
+    return SupabaseDBConnector(db_url=db_url)

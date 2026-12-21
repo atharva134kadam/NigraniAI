@@ -46,6 +46,7 @@ WHERE_OPS = {
     "in",
     "is_null",
     "not_null",
+    "ends_with",
 }
 
 COMPARE_SQL = {"eq": "=", "neq": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
@@ -148,6 +149,12 @@ def validate_where(where: Any) -> None:
             elif operator in {"is_null", "not_null"}:
                 # These operators do not need a comparison value.
                 continue
+
+            elif operator == "ends_with":
+                # Text ending with the value (a phone number's last digits). No wildcard characters, so the
+                # value means the same on every database without escaping.
+                if not isinstance(value, str) or not value or any(ch in value for ch in "%_*\\"):
+                    raise ConnectorError("ends_with needs a non-empty text without % _ * or backslash.")
 
             elif value is None and operator not in {"eq", "neq"}:
                 raise ConnectorError(
@@ -630,6 +637,10 @@ class SQLConnector(Connector):
     def _qualified(self, table: str) -> str:
         return self._quote(table)
 
+    def _as_text(self, column_sql: str) -> str:
+        """A column as text, for LIKE (numbers and other types too)."""
+        return f"CAST({column_sql} AS CHAR)"
+
     def _convert(self, row: dict, types: dict) -> dict:
         return {k: json_value(v) for k, v in row.items()}
 
@@ -727,6 +738,9 @@ class SQLConnector(Connector):
             elif op == "in":
                 parts.append(f"{col} IN (" + ", ".join(["%s"] * len(value)) + ")")
                 params.extend(value)
+            elif op == "ends_with":
+                parts.append(f"{self._as_text(col)} LIKE %s")
+                params.append("%" + value)
             else:
                 parts.append(f"{col} {COMPARE_SQL[op]} %s")
                 params.append(value)

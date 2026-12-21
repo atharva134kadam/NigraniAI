@@ -4984,7 +4984,8 @@ def setup_activate(user, body=None):
         return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1, "restarting": True,
                 "next": "The connection was saved in this copy's .env; the service is restarting as the new client."}
     return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1,
-            "env_lines": setup_api.env_lines(draft, target, ROOT.parent),
+            "env_lines": setup_api.env_lines(draft, target, ROOT.parent,
+                                             supabase_api=bool(((body or {}).get("connection") or {}).get("service_key"))),
             "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start "
                     "its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."}
 

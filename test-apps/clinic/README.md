@@ -19,6 +19,17 @@ uses it:
 docker exec -i clinic-postgres-1 psql -q -U nigrani_admin -d clinic < big_table.sql
 ```
 
+`supabase_like.sql` makes a PostgreSQL behave like a Supabase project, with row-level security and five tables
+covering each case the Supabase login's Test must tell apart. It is for `connectors/test_supabase_db.py`:
+
+```bash
+docker run -d --name sbsim -p 127.0.0.1:54330:5432 -e POSTGRES_PASSWORD=admin_secret postgres:16
+docker exec -i sbsim psql -q -U postgres -d postgres < supabase_like.sql
+SUPABASE_SIM_URL=postgresql://nigrani_reader:reader_secret@127.0.0.1:54330/postgres \
+SUPABASE_SIM_ADMIN_URL=postgresql://postgres:admin_secret@127.0.0.1:54330/postgres \
+  python -m unittest connectors.test_supabase_db -v        # from dashboard/
+```
+
 Logins (this computer only; the ports are not reachable from the network):
 
 | Login | Password | Rights |

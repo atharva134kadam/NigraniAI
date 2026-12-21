@@ -243,6 +243,16 @@ class Live(unittest.TestCase):
             for e in ex["count_linked"]:
                 self.assertEqual(c.count_linked(**e["call"]), e["answer"], name)
 
+    def test_ends_with(self):
+        for name, c in self.dbs.items():
+            mobile = c.select("patients", ["id", "mobile"], [["mobile", "not_null", None]], "id", 1)[0]
+            rows = c.select("patients", ["id"], [["mobile", "ends_with", mobile["mobile"][-6:]]])
+            self.assertIn(mobile["id"], [r["id"] for r in rows], name)
+            self.assertEqual(c.count("patients", [["id", "ends_with", "7"]]), len([i for i in range(1, 301) if str(i).endswith("7")]), name)
+            for bad in ("", "5%", "a_b", "*1", "\\"):
+                with self.assertRaises(ConnectorError, msg=bad):
+                    c.select("patients", "*", [["mobile", "ends_with", bad]])
+
     def test_names_that_dont_exist_are_refused(self):
         for c in self.dbs.values():
             for bad in ([{"table": "nope", "column": "x", "to": "patients.id"}],

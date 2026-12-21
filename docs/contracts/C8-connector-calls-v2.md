@@ -109,6 +109,42 @@ db.count_linked(path, [5, 6, 999])      # {"5": 1, "6": 1, "999": 0}
 - **PostgreSQL / MySQL:** one `GROUP BY` statement.
 - On the 1-million-row table, counts for 300 people take about 70 ms.
 
+## The ends_with filter
+
+`["phone", "ends_with", "9876543210"]` matches text ending with the value. The people lookup uses it to find a
+phone number written as `+91 98765 43210`, `09876543210` and so on.
+
+- Allowed in any `where`, on every database:
+  - **PostgreSQL:** `CAST(col AS TEXT) LIKE '%…'`.
+  - **MySQL:** `CAST(col AS CHAR) LIKE '%…'`.
+  - **Supabase:** `like.*…`.
+- The value must be non-empty text without `%`, `_`, `*` or a backslash. Nothing needs escaping, so it means the
+  same everywhere.
+
+## Supabase: a read-only database login
+
+Supabase's API keys can't be limited to reading. So the wizard recommends a database login instead: the
+`nigrani_reader` role, which can only read, connected through Supabase's session pooler
+(`postgresql://nigrani_reader.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`).
+
+- **Settings:** `DB_KIND=supabase` plus `DB_URL` selects it (`connectors/supabase_db.py`). `SUPABASE_URL` plus
+  `SUPABASE_SERVICE_KEY` still selects the API, as before.
+- **Same calls:** it is the PostgreSQL connector, so every call above works the same, and read-only is proven by
+  `test()`.
+- **TLS** is required for Supabase's hosts (`sslmode=require` is added).
+- **Port 6543** (the transaction pooler) is refused. It can't keep the session's read-only setting.
+- **Supabase's own roles** (`postgres`, `service_role`, …) are reported as not read-only.
+- **Hidden rows:** `test()` also reports tables whose rows this login can't see, in `tables_blocked`. The causes
+  are:
+  - `no_select`: the table was made after the GRANT;
+  - `hidden`: row-level security is on, and no policy applies to this login;
+  - `filtered`: a policy applies but hides every row, such as `auth.uid() = id`.
+- **The fix:** `fix_sql` is the SQL for the client's admin. It holds a GRANT, or a `FOR SELECT TO nigrani_reader
+  USING (true)` policy for each table. Only this login gains read access; nobody else's access changes. The
+  wizard shows it on Connect database.
+- **Tests:** `connectors/test_supabase_db.py`, against `test-apps/clinic/supabase_like.sql`, a PostgreSQL with
+  each case.
+
 ## What is not in C8
 
 - **Writes of any kind.** NigraniAI checks that erasures happened. It never makes them.

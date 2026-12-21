@@ -6,6 +6,7 @@ they arrive with test-db and discover only, and activation prints the .env lines
 
     GET  /api/setup/state       the saved draft: {step, client, entity_map, policy, retention, log_mapping, done}
     POST /api/setup/test-db     {kind, url | supabase_url + service_key} -> the connector's test() result
+                                (Supabase with a postgresql:// login also reports tables whose rows it can't see)
     POST /api/setup/discover    same body -> {tables, personal_columns, foreign_keys, principal_candidates}
     GET  /api/setup/templates   the industry templates
     PUT  /api/setup/draft       {step?, client, entity_map, policy, retention, log_mapping} -> {saved, baseline}
@@ -60,10 +61,19 @@ def connector_settings(body: dict) -> dict:
     if kind not in client_config.DB_KINDS:
         raise SetupError("kind must be supabase, postgres or mysql")
     if kind == "supabase":
+        # Recommended: a read-only database login (nigrani_reader) as a postgresql:// URL. Also accepted: the
+        # project's https URL and an API key (which can't be limited to reading).
+        db_url = str(low.get("db_url") or "").strip()
         url = str(low.get("supabase_url") or low.get("url") or "").strip()
+        if not db_url and url.startswith(("postgresql://", "postgres://")):
+            db_url = url
+        if db_url:
+            if not db_url.startswith(("postgresql://", "postgres://")):
+                raise SetupError("a Supabase database login is a URL like postgresql://nigrani_reader.<project-ref>:<password>@<pooler host>:5432/postgres")
+            return {"DB_KIND": kind, "DB_URL": db_url}
         key = str(low.get("supabase_service_key") or low.get("service_key") or low.get("key") or "").strip()
         if not url.startswith("https://") or not key:
-            raise SetupError("Supabase needs its https URL and a key")
+            raise SetupError("Supabase needs a read-only database login (postgresql://…), or its https URL and a key")
         return {"DB_KIND": kind, "SUPABASE_URL": url, "SUPABASE_SERVICE_KEY": key}
     url = str(low.get("db_url") or low.get("url") or "").strip()
     scheme = "postgres" if kind == "postgres" else "mysql"
@@ -100,10 +110,12 @@ READ_ONLY_SQL = {
                  "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO nigrani_reader;"),
     "mysql": ("CREATE USER 'nigrani_reader'@'%' IDENTIFIED BY '<choose a password>';\n"
               "GRANT SELECT ON <database>.* TO 'nigrani_reader'@'%';"),
-    "supabase": ("-- In the Supabase SQL editor: a SELECT-only database role, then connect as PostgreSQL with its URL\n"
+    "supabase": ("-- In the Supabase SQL editor: a login that can only read. Then, in Connect (top of the project page),\n"
+                 "-- copy the Session pooler URL and replace its user with nigrani_reader.<project-ref> and the password.\n"
                  "CREATE ROLE nigrani_reader LOGIN PASSWORD '<choose a password>';\n"
                  "GRANT USAGE ON SCHEMA public TO nigrani_reader;\n"
-                 "GRANT SELECT ON ALL TABLES IN SCHEMA public TO nigrani_reader;"),
+                 "GRANT SELECT ON ALL TABLES IN SCHEMA public TO nigrani_reader;\n"
+                 "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO nigrani_reader;"),
 }
 
 
@@ -117,6 +129,7 @@ def test_db(body):
     r["problems"] = [_scrub(p, settings) for p in r.get("problems") or []]
     if r.get("read_only") is not True:
         r["read_only_sql"] = READ_ONLY_SQL[settings["DB_KIND"]]
+    r.setdefault("rows_visible", True)
     return r
 
 
@@ -735,14 +748,15 @@ def write_client(root: Path, draft: dict, rule_sets: dict) -> Path:
     return target
 
 
-def env_lines(draft: dict, target: Path, dashboard: Path) -> list[str]:
+def env_lines(draft: dict, target: Path, dashboard: Path, supabase_api: bool = False) -> list[str]:
+    """The .env lines to add by hand. supabase_api: the Supabase client was tested with an API key, not a login."""
     pre, kind = draft["client"]["database"]["env_prefix"], draft["client"]["database"]["kind"]
     try:
         rel = Path(__import__("os").path.relpath(target, dashboard))
     except ValueError:
         rel = target
     lines = [f"NIGRANI_CLIENT_DIR={rel.as_posix()}", f"{pre}DB_KIND={kind}"]
-    lines += [f"{pre}SUPABASE_URL=<the project URL>", f"{pre}SUPABASE_SERVICE_KEY=<the read-only key>"] if kind == "supabase" \
+    lines += [f"{pre}SUPABASE_URL=<the project URL>", f"{pre}SUPABASE_SERVICE_KEY=<the key you tested>"] if kind == "supabase" and supabase_api \
         else [f"{pre}DB_URL=<the read-only connection URL you tested>"]
     return lines
 
@@ -933,7 +947,7 @@ def env_updates(draft: dict, target: Path, dashboard: Path, settings: dict) -> d
     import os
     pre = draft["client"]["database"]["env_prefix"]
     out = {"NIGRANI_CLIENT_DIR": Path(os.path.relpath(target, dashboard)).as_posix(), f"{pre}DB_KIND": settings["DB_KIND"]}
-    if settings["DB_KIND"] == "supabase":
+    if settings.get("SUPABASE_URL"):
         out.update({f"{pre}SUPABASE_URL": settings["SUPABASE_URL"], f"{pre}SUPABASE_SERVICE_KEY": settings["SUPABASE_SERVICE_KEY"]})
     else:
         out[f"{pre}DB_URL"] = settings["DB_URL"]
