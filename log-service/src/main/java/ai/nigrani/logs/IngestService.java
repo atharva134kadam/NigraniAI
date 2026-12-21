@@ -112,6 +112,12 @@ public final class IngestService {
             acceptedTotal += rows.size();
             rejectedTotal += rejected.size();
         }
+        int db = 0, masked = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            if (DATABASE.equals(tables.get(i))) db++;
+            if (rows.get(i).path("pii_masked").asBoolean(false)) masked++;
+        }
+        counted(client.id, rows.size() - db, db, rejected.size(), masked, 0, null);
         return new Outcome(rows.isEmpty() ? 400 : 202, rows.size(), rejected, null);
     }
 
@@ -138,12 +144,14 @@ public final class IngestService {
         Instant now = Instant.now();
         List<Reject> rejected = new ArrayList<>(read.rejected());
         List<ProducerRecord<String, String>> recs = new ArrayList<>(read.entries().size());
+        int masked = 0;
         for (ServerLogs.Entry e : read.entries()) {
             String source = test ? "test" : e.source();
             SqlTemplate.Dialect dialect = e.source().startsWith("mysql") ? SqlTemplate.Dialect.MYSQL : SqlTemplate.Dialect.POSTGRES;
             try {
                 ObjectNode row = DbValidator.finish(e.mapped(), now, source, dialect);
                 row.put("id", Ids.fixed(client.id, e.source(), e.key()));
+                if (row.path("pii_masked").asBoolean(false)) masked++;
                 ProducerRecord<String, String> rec = new ProducerRecord<>(topic, client.id, row.toString());
                 rec.headers().add(CLIENT_HEADER, client.id.getBytes(StandardCharsets.UTF_8));
                 rec.headers().add(TABLE_HEADER, DATABASE.getBytes(StandardCharsets.UTF_8));
@@ -162,6 +170,7 @@ public final class IngestService {
             acceptedTotal += recs.size();
             rejectedTotal += rejected.size();
         }
+        counted(client.id, 0, recs.size(), rejected.size(), masked, read.dropped(), format);
         return new Outcome(202, recs.size(), rejected, null, read.dropped());
     }
 
@@ -195,12 +204,15 @@ public final class IngestService {
     /** As above, with the time the lines are accepted (the puller's clock). */
     public int queue(String clientId, List<Pulled> lines, List<Reject> rejected, Instant now) throws IOException {
         List<ProducerRecord<String, String>> recs = new ArrayList<>(lines.size());
+        int db = 0, masked = 0;
         for (int i = 0; i < lines.size(); i++) {
             Pulled p = lines.get(i);
             try {
                 ObjectNode row = p.database() ? DbValidator.finish(p.mapped(), now, p.source(), p.source().startsWith("mysql") ? SqlTemplate.Dialect.MYSQL : SqlTemplate.Dialect.POSTGRES)
                         : LogValidator.finish(p.mapped(), now, p.source());
                 row.put("id", p.id());
+                if (p.database()) db++;
+                if (row.path("pii_masked").asBoolean(false)) masked++;
                 ProducerRecord<String, String> rec = new ProducerRecord<>(topic, clientId, row.toString());
                 rec.headers().add(CLIENT_HEADER, clientId.getBytes(StandardCharsets.UTF_8));
                 rec.headers().add(TABLE_HEADER, (p.database() ? DATABASE : ACTIVITY).getBytes(StandardCharsets.UTF_8));
@@ -214,7 +226,17 @@ public final class IngestService {
             acceptedTotal += recs.size();
             rejectedTotal += rejected.size();
         }
+        counted(clientId, recs.size() - db, db, rejected.size(), masked, 0, null);
         return recs.size();
+    }
+
+    /** The numbers for GET /metrics, once Kafka has confirmed the lines. */
+    private static void counted(String client, int activity, int database, int rejected, int masked, int dropped, String format) {
+        Metrics.add("nigrani_lines_accepted_total", activity, "client", client, "table", ACTIVITY);
+        Metrics.add("nigrani_lines_accepted_total", database, "client", client, "table", DATABASE);
+        Metrics.add("nigrani_lines_rejected_total", rejected, "client", client);
+        Metrics.add("nigrani_lines_masked_total", masked, "client", client);
+        if (format != null) Metrics.add("nigrani_lines_dropped_total", dropped, "client", client, "format", format);
     }
 
     public synchronized long acceptedTotal() { return acceptedTotal; }

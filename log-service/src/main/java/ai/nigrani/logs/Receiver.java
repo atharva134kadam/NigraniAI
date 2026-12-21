@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
  *       that are not activity) and is 202 even if nothing was stored. ?tz=+05:30 is the zone for times written
  *       without one (default UTC).</li>
  *   <li>GET /health — {"ok", "kafka", "topic", "accepted_total", "rejected_total"}.</li>
+ *   <li>GET /metrics — counts and timings for monitoring (Metrics), from this machine or with NIGRANI_METRICS_TOKEN.</li>
  * </ul>
  */
 public final class Receiver implements AutoCloseable {
@@ -35,6 +36,9 @@ public final class Receiver implements AutoCloseable {
     private final IngestService ingest;
     private final Admin admin;
     private Javalin app;
+    private final java.util.concurrent.atomic.DoubleAdder ingestSeconds = new java.util.concurrent.atomic.DoubleAdder();
+    /** NIGRANI_METRICS_TOKEN: if set, GET /metrics needs it as a Bearer token; if not, it answers this machine only. */
+    private final String metricsToken = System.getenv("NIGRANI_METRICS_TOKEN");
     private volatile long kafkaCheckedAt;
     private volatile boolean kafkaUp;
 
@@ -69,11 +73,25 @@ public final class Receiver implements AutoCloseable {
         });
         app.post("/ingest", this::ingest);
         app.get("/health", this::health);
+        app.get("/metrics", this::metrics);
+        Metrics.read("nigrani_kafka_up", () -> kafkaUp() ? 1 : 0);
+        Metrics.read("nigrani_ingest_seconds_sum", ingestSeconds::sum);
         app.start(cfg.port());
         return this;
     }
 
     private void ingest(Context ctx) {
+        long t0 = System.nanoTime();
+        try {
+            ingestOnce(ctx);
+        } finally {
+            ingestSeconds.add((System.nanoTime() - t0) / 1e9);
+            Metrics.inc("nigrani_ingest_seconds_count");
+            Metrics.inc("nigrani_ingest_requests_total", "status", Integer.toString(ctx.statusCode()));
+        }
+    }
+
+    private void ingestOnce(Context ctx) {
         String auth = ctx.header("Authorization");
         String key = auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7) ? auth.substring(7) : null;
         var client = clients.authenticate(key);
@@ -117,6 +135,37 @@ public final class Receiver implements AutoCloseable {
         body.put("accepted_total", ingest.acceptedTotal());
         body.put("rejected_total", ingest.rejectedTotal());
         ctx.status(up ? 200 : 503).json(body);
+    }
+
+    /**
+     * GET /metrics: counts and timings in the Prometheus text format (Metrics). With NIGRANI_METRICS_TOKEN set it
+     * needs that token; without it, only requests from this machine are answered (client ids are in the labels).
+     */
+    private void metrics(Context ctx) {
+        if (metricsToken != null && !metricsToken.isBlank()) {
+            String auth = ctx.header("Authorization");
+            byte[] want = ("Bearer " + metricsToken.trim()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (auth == null || !java.security.MessageDigest.isEqual(want, auth.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                ctx.status(401).json(Map.of("error", "GET /metrics needs the metrics token"));
+                return;
+            }
+        } else if (!local(ctx.req().getRemoteAddr())) {
+            ctx.status(403).json(Map.of("error", "GET /metrics answers this machine only (set NIGRANI_METRICS_TOKEN to read it from elsewhere)"));
+            return;
+        }
+        ctx.contentType("text/plain; version=0.0.4; charset=utf-8").result(Metrics.render());
+    }
+
+    /** A loopback address, as the server writes it: 127.0.0.1, ::1, [0:0:0:0:0:0:0:1], ::ffff:127.0.0.1. */
+    static boolean local(String addr) {
+        if (addr == null || addr.isBlank()) return false;
+        String a = addr.startsWith("[") && addr.endsWith("]") ? addr.substring(1, addr.length() - 1) : addr;
+        if (!a.matches("[0-9a-fA-F:.]+")) return false;          // an address only, never a name to look up
+        try {
+            return java.net.InetAddress.getByName(a).isLoopbackAddress();
+        } catch (java.net.UnknownHostException e) {
+            return false;
+        }
     }
 
     /** Kafka reachability, checked at most every 5 seconds. */
