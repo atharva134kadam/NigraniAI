@@ -413,6 +413,22 @@ class SupabaseConnector(Connector):
 
         return data
 
+    def estimate(self, table):
+        """PostgREST's "estimated" count: exact for small tables, the query planner's estimate for big ones."""
+        self._check_table(table)
+        _, headers = self._request(
+            urllib.parse.quote(table, safe=""),
+            params=[("select", "*")],
+            headers={"Prefer": "count=estimated", "Range-Unit": "items", "Range": "0-0"},
+        )
+        total = (headers.get("Content-Range") or "").rsplit("/", 1)[-1]
+        if not total.isdigit():
+            return {"rows": self.count(table), "exact": True}
+        n = int(total)
+        if n < self.EXACT_BELOW:
+            return {"rows": self.count(table), "exact": True}
+        return {"rows": n, "exact": False}
+
     def count(self, table, where=None):
         validate_where(where)
         self._check_table(table)

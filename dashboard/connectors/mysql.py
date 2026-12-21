@@ -166,6 +166,13 @@ class MySQLConnector(SQLConnector):
             out[k] = json_value(v)
         return out
 
+    def _estimate_rows(self, table):
+        # InnoDB's own estimate (refreshed by its statistics; can be 0 for a table that was just filled).
+        _, rows = self._query(
+            "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
+            (self.database, table))
+        return int(rows[0][0]) if rows and rows[0][0] else None
+
     def test(self) -> dict:
         """Test connection and detect write privileges, including those that come through roles."""
 

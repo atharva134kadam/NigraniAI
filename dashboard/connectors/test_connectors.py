@@ -13,6 +13,7 @@ import os
 import threading
 import unittest
 import uuid
+from urllib.parse import urlparse
 
 from connectors import from_settings
 from connectors.base import FALSE, ConnectorError, json_value, simplify_where, validate_where
@@ -228,7 +229,8 @@ class Live(unittest.TestCase):
                 with psycopg.connect(PG_ADMIN, autocommit=True) as admin:
                     admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'nigrani_reader'")
             else:
-                root = pymysql.connect(host="127.0.0.1", port=33061, user="root", password=MY_ROOT_PASSWORD, autocommit=True)
+                admin = urlparse(MY_ADMIN)
+                root = pymysql.connect(host=admin.hostname, port=admin.port or 3306, user="root", password=MY_ROOT_PASSWORD, autocommit=True)
                 with root.cursor() as cur:
                     cur.execute("SELECT id FROM information_schema.PROCESSLIST WHERE USER = 'nigrani_reader'")
                     for (pid,) in cur.fetchall():
