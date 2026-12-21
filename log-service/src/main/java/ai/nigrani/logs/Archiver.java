@@ -59,6 +59,10 @@ import java.util.zip.GZIPOutputStream;
  * A crash at any point loses nothing: a file without a manifest is removed (its rows are still in ClickHouse),
  * and a manifest still "written" has its delete finished on the next run. One archiver runs at a time
  * (a lock file in the archive folder).
+ * <p>With an {@link S3Copy} (NIGRANI_ARCHIVE_S3_BUCKET), every finished file and its manifest are also copied to
+ * S3 under the same path, and the manifest records it ({@code "s3": "copied"}). A copy that fails is retried on
+ * the next run; S3 being down never stops the archive itself. Pruning deletes the S3 copy first, then the local
+ * file, so nothing is left behind in S3 past the keep period.
  */
 public final class Archiver {
     private static final Logger LOG = LoggerFactory.getLogger(Archiver.class);
@@ -72,7 +76,11 @@ public final class Archiver {
     private static final String IN_BATCH = " AND id IN (SELECT id FROM " + BATCHES + " WHERE batch = {b:String})";
 
     /** What one run did (or, for a dry run, would do). */
-    public record Result(List<String> days, int files, long rows, int resumed, int pruned) {}
+    public record Result(List<String> days, int files, long rows, int resumed, int pruned, int copied, int copyPending) {
+        Result(List<String> days, int files, long rows, int resumed, int pruned) {
+            this(days, files, rows, resumed, pruned, 0, 0);
+        }
+    }
 
     private final ClickHouseSink ch;
     private final Path dir;
@@ -80,6 +88,8 @@ public final class Archiver {
     private final Clock clock;
     /** Test hook: stop after the manifest is written, before the delete (as if the process died there). */
     boolean crashBeforeDelete;
+    private S3Copy s3;
+    private volatile int copyPending;
 
     public Archiver(ClickHouseSink ch, Path dir, int hotDays, int keepDays, Clock clock) {
         if (hotDays < 1) throw new IllegalArgumentException("NIGRANI_HOT_DAYS must be at least 1");
@@ -92,6 +102,17 @@ public final class Archiver {
         this.hotDays = hotDays;
         this.keepDays = keepDays;
         this.clock = clock;
+    }
+
+    /** Also keep a copy of every archive file in S3 (null: local only). */
+    public Archiver withS3(S3Copy s3) {
+        this.s3 = s3;
+        return this;
+    }
+
+    /** Archive files not yet copied to S3 after the last run (0 without S3). */
+    public int copyPending() {
+        return copyPending;
     }
 
     /** Archive every client (client == null) or one client. With dryRun nothing is written or deleted. */
@@ -129,11 +150,12 @@ public final class Archiver {
                 days.addAll(label(table, tableDays));
             }
             int pruned = prune(today.minusDays(keepDays));
-            if (files + resumed + pruned > 0) {
-                LOG.info("archive: {} rows in {} new files, {} unfinished files completed, {} files past {} days removed ({})",
-                        rows, files, resumed, pruned, keepDays, dir.toAbsolutePath());
+            int copied = copyToS3();
+            if (files + resumed + pruned + copied > 0) {
+                LOG.info("archive: {} rows in {} new files, {} unfinished files completed, {} files past {} days removed, {} copied to S3 ({})",
+                        rows, files, resumed, pruned, keepDays, copied, dir.toAbsolutePath());
             }
-            return new Result(days, files, rows, resumed, pruned);
+            return new Result(days, files, rows, resumed, pruned, copied, copyPending);
         }
     }
 
@@ -323,12 +345,57 @@ public final class Archiver {
         return resumed;
     }
 
-    /** Remove archive files (and manifests) for days before {@code oldest}. */
+    /**
+     * Copy every finished archive file (and then its manifest) that isn't in S3 yet. The manifest's S3 copy is the
+     * last thing written, so a manifest in S3 means its file is there whole. Returns how many files were copied.
+     */
+    private int copyToS3() throws IOException {
+        if (s3 == null) return 0;
+        int copied = 0, pending = 0;
+        for (Path f : archiveFiles()) {
+            if (!f.getFileName().toString().endsWith(".json")) continue;
+            ObjectNode m = (ObjectNode) Json.MAPPER.readTree(f.toFile());
+            if (!"done".equals(m.path("status").asText()) || "copied".equals(m.path("s3").asText())) continue;
+            Path gz = f.resolveSibling(m.path("file").asText());
+            if (!Files.isRegularFile(gz)) continue;
+            try {
+                s3.put(s3.key(dir.relativize(gz).toString()), gz);
+                ObjectNode copy = m.deepCopy();
+                copy.put("s3", "copied");
+                copy.put("s3_key", s3.key(dir.relativize(gz).toString()));
+                copy.put("s3_copied_at", clock.instant().toString());
+                Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
+                Files.writeString(tmp, Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(copy) + "\n");
+                try {
+                    s3.put(s3.key(dir.relativize(f).toString()), tmp);
+                } finally {
+                    Files.deleteIfExists(tmp);
+                }
+                writeManifest(f, copy);
+                copied++;
+            } catch (IOException e) {
+                pending++;
+                LOG.warn("archive: copy of {} to {} failed, retrying on the next run: {}", dir.relativize(gz), s3.where(), e.getMessage());
+            }
+        }
+        copyPending = pending;
+        return copied;
+    }
+
+    /** Remove archive files (and manifests) for days before {@code oldest}; with S3, the S3 copy goes first. */
     private int prune(LocalDate oldest) throws IOException {
         int n = 0;
         for (Path f : archiveFiles()) {
             Matcher mt = NAME.matcher(f.getFileName().toString());
             if (mt.matches() && LocalDate.parse(mt.group(1)).isBefore(oldest)) {
+                if (s3 != null && !f.getFileName().toString().endsWith(".tmp")) {
+                    try {
+                        s3.delete(s3.key(dir.relativize(f).toString()));
+                    } catch (IOException e) {
+                        LOG.warn("archive: could not delete the S3 copy of {}; keeping the local file, retrying on the next run: {}", dir.relativize(f), e.getMessage());
+                        continue;
+                    }
+                }
                 Files.delete(f);
                 if (f.getFileName().toString().endsWith(".ndjson.gz")) n++;
             }

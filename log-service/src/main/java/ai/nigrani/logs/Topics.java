@@ -25,7 +25,7 @@ public final class Topics {
         p.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
         p.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
         p.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 8000);
-        return Admin.create(p);
+        return Admin.create(KafkaSecurity.apply(p));
     }
 
     /** Wait (up to 2 minutes) for Kafka to be reachable, then create the topic if it is missing. */

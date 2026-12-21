@@ -27,6 +27,7 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         String cmd = args.length > 0 ? args[0] : "all";
         Config cfg = Config.fromEnv();
+        if (!cmd.equals("keygen") && !cmd.equals("check")) KafkaSecurity.checkProduction(cfg);
         switch (cmd) {
             case "keygen" -> keygen(args.length > 1 ? args[1] : "shopsmart");
             case "check" -> {
@@ -62,7 +63,9 @@ public final class Main {
     private static Archiver archiver(Config cfg) throws Exception {
         ClickHouseSink ch = new ClickHouseSink(cfg.clickhouseUrl(), cfg.clickhouseUser(), cfg.clickhousePassword(),
                 cfg.outDir().resolveSibling("dead-letter")).ensureSchema();
-        return new Archiver(ch, cfg.archiveDir(), cfg.hotDays(), cfg.archiveKeepDays(), java.time.Clock.systemUTC());
+        S3Copy s3 = S3Copy.fromEnv(System.getenv());
+        if (s3 != null) LOG.info("archive: files are also copied to {}", s3.where());
+        return new Archiver(ch, cfg.archiveDir(), cfg.hotDays(), cfg.archiveKeepDays(), java.time.Clock.systemUTC()).withS3(s3);
     }
 
     private static int archiveNow(Config cfg, String[] args) throws Exception {
@@ -85,6 +88,9 @@ public final class Main {
         } else {
             System.out.println("archived " + r.rows() + " rows into " + r.files() + " files; finished " + r.resumed()
                     + " interrupted; removed " + r.pruned() + " files older than " + cfg.archiveKeepDays() + " days → " + cfg.archiveDir().toAbsolutePath());
+            if (r.copied() + r.copyPending() > 0) {
+                System.out.println("copied " + r.copied() + " files to S3" + (r.copyPending() > 0 ? "; " + r.copyPending() + " failed and will be retried" : ""));
+            }
         }
         return 0;
     }
@@ -92,6 +98,7 @@ public final class Main {
     /** The daily archive, in the writer process: first a minute after start, then every 24 hours. */
     private static void scheduleArchive(Config cfg) throws Exception {
         Archiver a = archiver(cfg);
+        Metrics.read("nigrani_archive_s3_pending_files", a::copyPending);
         var timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "archiver");
             t.setDaemon(true);
@@ -182,7 +189,7 @@ public final class Main {
                 ? new FileSink(cfg.outDir())
                 : new ClickHouseSink(cfg.clickhouseUrl(), cfg.clickhouseUser(), cfg.clickhousePassword(),
                         cfg.outDir().resolveSibling("dead-letter")).ensureSchema();
-        Writer w = new Writer(new KafkaConsumer<>(p), cfg.topic(), sink);
+        Writer w = new Writer(new KafkaConsumer<>(KafkaSecurity.apply(p)), cfg.topic(), sink);
         Metrics.read("nigrani_rows_written_total", w::written);
         Metrics.read("nigrani_rows_skipped_total", w::skipped);
         Metrics.read("nigrani_write_failures_total", w::failures);
