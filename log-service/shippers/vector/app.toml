@@ -1,0 +1,33 @@
+# Vector: send an app's own JSON log file (one JSON object per line) to NigraniAI.
+# The client's field mapping (set up in the wizard) turns its field names into NigraniAI's format.
+#
+# Run:  NIGRANI_URL=https://logs.example.com NIGRANI_KEY=<client key> APP_LOG_PATH=/var/log/myapp/app.log \
+#       vector --config app.toml
+
+data_dir = "/var/lib/vector"
+
+[sources.app]
+type = "file"
+include = ["${APP_LOG_PATH}"]
+read_from = "end"
+
+[transforms.app_json]
+type = "remap"
+inputs = ["app"]
+drop_on_error = true
+source = '''
+. = parse_json!(string!(.message))
+'''
+
+[sinks.nigrani_app]
+type = "http"
+inputs = ["app_json"]
+uri = "${NIGRANI_URL}/ingest"
+method = "post"
+compression = "gzip"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+auth.strategy = "bearer"
+auth.token = "${NIGRANI_KEY}"
+batch.max_events = 1000
+batch.timeout_secs = 2

@@ -22,10 +22,14 @@ public final class PgAudit {
 
     private static final JsonNodeFactory F = JsonNodeFactory.instance;
     private static final String MARK = "AUDIT: ";
-    private static final String NAME = "(?:\"(?:[^\"]|\"\")+\"|[\\w$]+)(?:\\.(?:\"(?:[^\"]|\"\")+\"|[\\w$]+))*";
+    /** A table or column name, maybe schema-qualified: plain, "double-quoted" (PostgreSQL) or `backticked` (MySQL). */
+    private static final String PART = "(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|[\\w$]+)";
+    private static final String NAME = PART + "(?:\\." + PART + ")*";
     private static final Pattern ADD = Pattern.compile("(?is)^\\s*ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(" + NAME + ")\\s+ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(" + NAME + ")\\s+([\\w\" ]+?(?:\\([^)]*\\))?(?:\\[\\])?)\\s*(?:[,;]|$|\\s(?:NOT|NULL|DEFAULT|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|COLLATE|GENERATED)\\b)");
     private static final Pattern DROP_COL = Pattern.compile("(?is)^\\s*ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(" + NAME + ")\\s+DROP\\s+(?:COLUMN\\s+)?(?:IF\\s+EXISTS\\s+)?(?!CONSTRAINT\\b)(" + NAME + ")");
     private static final Pattern ALTER_COL = Pattern.compile("(?is)^\\s*ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(" + NAME + ")\\s+ALTER\\s+(?:COLUMN\\s+)?(" + NAME + ")\\s+(?:SET\\s+DATA\\s+)?TYPE\\s+([\\w\" ]+?(?:\\([^)]*\\))?)\\s*(?:[,;]|$|\\s(?:USING|COLLATE)\\b)");
+    /** MySQL: ALTER TABLE t MODIFY [COLUMN] c type. */
+    private static final Pattern MODIFY_COL = Pattern.compile("(?is)^\\s*ALTER\\s+TABLE\\s+(" + NAME + ")\\s+MODIFY\\s+(?:COLUMN\\s+)?(" + NAME + ")\\s+([\\w ]+?(?:\\([^)]*\\))?)\\s*(?:[,;]|$|\\s(?:NOT|NULL|DEFAULT|UNSIGNED|COLLATE|CHARACTER|COMMENT|AFTER|FIRST)\\b)");
     private static final Pattern CREATE = Pattern.compile("(?is)^\\s*CREATE\\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\\s+)*TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(" + NAME + ")");
     private static final Pattern DROP = Pattern.compile("(?is)^\\s*DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + NAME + ")");
 
@@ -74,46 +78,17 @@ public final class PgAudit {
         }
         if (user != null && !user.isBlank()) out.put("db_user", user);
         out.put("service", database != null && !database.isBlank() ? database : "postgres");
-        if (logged) out.put("sql_template", statement);
+        if (logged) out.put("sql_template", ServerLogs.statement(statement));   // "…;" and "…" group together
 
-        String event = "db_query";
-        String change = null, column = null;
-        if (cls.equals("DDL") && logged) {
-            Matcher m;
-            if ((m = ADD.matcher(statement)).find()) {
-                change = "add_column";
-                column = m.group(2);
-                out.put("column_type", m.group(3).trim());
-            } else if ((m = DROP_COL.matcher(statement)).find()) {
-                change = "drop_column";
-                column = m.group(2);
-            } else if ((m = ALTER_COL.matcher(statement)).find()) {
-                change = "alter_column";
-                column = m.group(2);
-                out.put("column_type", m.group(3).trim());
-            } else if ((m = CREATE.matcher(statement)).find()) {
-                change = "create_table";
-            } else if ((m = DROP.matcher(statement)).find()) {
-                change = "drop_table";
-            }
-            if (change != null) {
-                if (object.isEmpty()) {
-                    out.put("db_table", m.group(1));
-                    out.put("tables", m.group(1));
-                }
-                event = "db_schema_change";
-                out.put("schema_change", change);
-                if (column != null) out.put("schema_column", unquote(column));
-            } else {
-                event = "db_schema";
-            }
-        }
+        String event = cls.equals("DDL") && logged ? schemaChange(out, statement) : "db_query";
         out.put("event", event);
 
         StringBuilder msg = new StringBuilder(command.isEmpty() ? operation : command);
         if (out.hasNonNull("db_table")) msg.append(" on ").append(out.get("db_table").asText());
         if (out.hasNonNull("db_user")) msg.append(" by ").append(out.get("db_user").asText());
-        if (change != null && column != null) msg.append(": ").append(change.replace('_', ' ')).append(' ').append(unquote(column));
+        if (out.hasNonNull("schema_change") && out.hasNonNull("schema_column")) {
+            msg.append(": ").append(out.get("schema_change").asText().replace('_', ' ')).append(' ').append(out.get("schema_column").asText());
+        }
         out.put("message", msg.toString());
 
         ObjectNode details = out.putObject("details");
@@ -125,6 +100,40 @@ public final class PgAudit {
         }
         if (!f.get(0).trim().equalsIgnoreCase("SESSION")) details.put("pgaudit_type", f.get(0).trim().toUpperCase(Locale.ROOT));
         return out;
+    }
+
+    /**
+     * For a DDL statement: fills schema_change, schema_column, column_type (and db_table / tables if the line has
+     * none) and returns "db_schema_change"; returns "db_schema" for other DDL. Also used for MySQL statements.
+     */
+    static String schemaChange(ObjectNode out, String statement) {
+        Matcher m;
+        String change = null, column = null;
+        if ((m = ADD.matcher(statement)).find()) {
+            change = "add_column";
+            column = m.group(2);
+            out.put("column_type", m.group(3).trim());
+        } else if ((m = DROP_COL.matcher(statement)).find()) {
+            change = "drop_column";
+            column = m.group(2);
+        } else if ((m = ALTER_COL.matcher(statement)).find() || (m = MODIFY_COL.matcher(statement)).find()) {
+            change = "alter_column";
+            column = m.group(2);
+            out.put("column_type", m.group(3).trim());
+        } else if ((m = CREATE.matcher(statement)).find()) {
+            change = "create_table";
+        } else if ((m = DROP.matcher(statement)).find()) {
+            change = "drop_table";
+        }
+        if (change == null) return "db_schema";
+        if (!out.hasNonNull("db_table")) {
+            String table = unquoteAll(m.group(1));
+            out.put("db_table", table);
+            out.put("tables", table);
+        }
+        out.put("schema_change", change);
+        if (column != null) out.put("schema_column", unquote(column));
+        return "db_schema_change";
     }
 
     /** pgAudit's CSV: fields split on commas, "quoted" fields may hold commas and "" for a quote. */
@@ -157,7 +166,14 @@ public final class PgAudit {
     }
 
     private static String unquote(String name) {
-        return name.startsWith("\"") && name.endsWith("\"") && name.length() > 1 ? name.substring(1, name.length() - 1).replace("\"\"", "\"") : name;
+        if (name.length() > 1 && name.startsWith("\"") && name.endsWith("\"")) return name.substring(1, name.length() - 1).replace("\"\"", "\"");
+        if (name.length() > 1 && name.startsWith("`") && name.endsWith("`")) return name.substring(1, name.length() - 1).replace("``", "`");
+        return name;
+    }
+
+    /** `shop`.`orders` becomes shop.orders; PostgreSQL names stay as written. */
+    private static String unquoteAll(String name) {
+        return name.indexOf('`') >= 0 ? name.replace("`", "") : name;
     }
 
     private PgAudit() {}

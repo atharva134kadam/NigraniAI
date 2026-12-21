@@ -18,7 +18,6 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -165,7 +164,7 @@ public final class SupabasePuller implements Runnable {
 
     /** Supabase's id, made into a log id that is the same every time this line is fetched. */
     String idFor(SupabaseLogs.Kind k, String supabaseId) {
-        return "ls-" + UUID.nameUUIDFromBytes((client + "|" + k.source() + "|" + supabaseId).getBytes(StandardCharsets.UTF_8));
+        return Ids.fixed(client, k.source(), supabaseId);
     }
 
     @Override

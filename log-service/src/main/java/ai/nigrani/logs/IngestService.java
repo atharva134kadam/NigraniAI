@@ -36,8 +36,12 @@ public final class IngestService {
     /** One rejected line: its position in the request and why. */
     public record Reject(int index, String reason) {}
 
-    /** The outcome of one request. */
-    public record Outcome(int status, int accepted, List<Reject> rejected, String error) {}
+    /** The outcome of one request. {@code dropped}: raw log lines read and left out as not activity (C9). */
+    public record Outcome(int status, int accepted, List<Reject> rejected, String error, int dropped) {
+        public Outcome(int status, int accepted, List<Reject> rejected, String error) {
+            this(status, accepted, rejected, error, 0);
+        }
+    }
 
     private final Producer<String, String> producer;
     private final String topic;
@@ -111,6 +115,71 @@ public final class IngestService {
         return new Outcome(rows.isEmpty() ? 400 : 202, rows.size(), rejected, null);
     }
 
+    /**
+     * Raw database log lines (POST /ingest?format=…, contract C9 section 1): read them in {@code format}, then
+     * check, mask and queue them like any other line. Answers 202 even when every line was refused or dropped,
+     * so a log shipper never resends lines that can't be stored. Each line gets a fixed id made from its text, so
+     * a line the shipper resends is stored once. {@code test} marks the wizard's sample lines.
+     */
+    public Outcome ingestRaw(ClientRegistry.Client client, byte[] body, String contentEncoding, String format, boolean test, java.time.ZoneId zone) {
+        List<Object> records;
+        try {
+            records = ServerLogs.records(unzip(body, contentEncoding));
+        } catch (TooLarge e) {
+            return new Outcome(413, 0, List.of(), e.getMessage());
+        } catch (IOException e) {
+            return new Outcome(400, 0, List.of(), "body can't be read: " + e.getMessage());
+        }
+        if (records.size() > MAX_LINES) return new Outcome(413, 0, List.of(), "at most " + MAX_LINES + " lines per request");
+        if (records.isEmpty()) return new Outcome(400, 0, List.of(), "no log lines in the body");
+        if (!client.tryAcquire(records.size())) return new Outcome(429, 0, List.of(), "rate limit reached, retry shortly");
+
+        ServerLogs.Result read = ServerLogs.read(format, records, zone);
+        Instant now = Instant.now();
+        List<Reject> rejected = new ArrayList<>(read.rejected());
+        List<ProducerRecord<String, String>> recs = new ArrayList<>(read.entries().size());
+        for (ServerLogs.Entry e : read.entries()) {
+            String source = test ? "test" : e.source();
+            SqlTemplate.Dialect dialect = e.source().startsWith("mysql") ? SqlTemplate.Dialect.MYSQL : SqlTemplate.Dialect.POSTGRES;
+            try {
+                ObjectNode row = DbValidator.finish(e.mapped(), now, source, dialect);
+                row.put("id", Ids.fixed(client.id, e.source(), e.key()));
+                ProducerRecord<String, String> rec = new ProducerRecord<>(topic, client.id, row.toString());
+                rec.headers().add(CLIENT_HEADER, client.id.getBytes(StandardCharsets.UTF_8));
+                rec.headers().add(TABLE_HEADER, DATABASE.getBytes(StandardCharsets.UTF_8));
+                recs.add(rec);
+            } catch (LogValidator.Rejected ex) {
+                rejected.add(new Reject(e.index(), ex.getMessage()));
+            }
+        }
+        rejected.sort(java.util.Comparator.comparingInt(Reject::index));      // reader and validator refusals together
+        try {
+            send(recs);
+        } catch (IOException ex) {
+            return new Outcome(503, 0, rejected, "the log queue is unavailable, retry shortly");
+        }
+        synchronized (this) {
+            acceptedTotal += recs.size();
+            rejectedTotal += rejected.size();
+        }
+        return new Outcome(202, recs.size(), rejected, null, read.dropped());
+    }
+
+    /** Send and wait until Kafka confirms every record. */
+    private void send(List<ProducerRecord<String, String>> recs) throws IOException {
+        List<Future<RecordMetadata>> sent = new ArrayList<>(recs.size());
+        try {
+            for (ProducerRecord<String, String> r : recs) sent.add(producer.send(r));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            for (Future<RecordMetadata> f : sent) f.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            throw new IOException("the log queue is unavailable", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+    }
+
     /** One line the log service fetched itself (the Supabase puller): already mapped, with a fixed id. */
     public record Pulled(ObjectNode mapped, boolean database, String source, String id) {}
 
@@ -129,7 +198,8 @@ public final class IngestService {
         for (int i = 0; i < lines.size(); i++) {
             Pulled p = lines.get(i);
             try {
-                ObjectNode row = p.database() ? DbValidator.finish(p.mapped(), now, p.source()) : LogValidator.finish(p.mapped(), now, p.source());
+                ObjectNode row = p.database() ? DbValidator.finish(p.mapped(), now, p.source(), p.source().startsWith("mysql") ? SqlTemplate.Dialect.MYSQL : SqlTemplate.Dialect.POSTGRES)
+                        : LogValidator.finish(p.mapped(), now, p.source());
                 row.put("id", p.id());
                 ProducerRecord<String, String> rec = new ProducerRecord<>(topic, clientId, row.toString());
                 rec.headers().add(CLIENT_HEADER, clientId.getBytes(StandardCharsets.UTF_8));
@@ -139,17 +209,7 @@ public final class IngestService {
                 rejected.add(new Reject(i, e.getMessage()));
             }
         }
-        List<Future<RecordMetadata>> sent = new ArrayList<>(recs.size());
-        try {
-            for (ProducerRecord<String, String> r : recs) sent.add(producer.send(r));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            for (Future<RecordMetadata> f : sent) f.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (ExecutionException | TimeoutException | RuntimeException e) {
-            throw new IOException("the log queue is unavailable", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted", e);
-        }
+        send(recs);
         synchronized (this) {
             acceptedTotal += recs.size();
             rejectedTotal += rejected.size();

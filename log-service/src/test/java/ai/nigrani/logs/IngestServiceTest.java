@@ -122,4 +122,49 @@ class IngestServiceTest {
         assertTrue(row.get("pii_masked").asBoolean());
         assertEquals(0, row.get("risk_indicators").size());
     }
+
+    @Test
+    void rawServerLogLinesAreReadAndGetFixedIds() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        byte[] body = PostgresLogTest.LOG.getBytes(StandardCharsets.UTF_8);
+        IngestService.Outcome o = svc.ingestRaw(client(), body, null, "postgres_log", false, java.time.ZoneOffset.UTC);
+        assertEquals(202, o.status());
+        assertEquals(7, o.accepted());
+        assertEquals(4, o.dropped());
+        for (var rec : p.history()) {
+            assertEquals("database_logs", new String(rec.headers().lastHeader("table").value(), StandardCharsets.UTF_8));
+            assertFalse(rec.value().contains("priya") || rec.value().contains("9876543210"), rec.value());
+        }
+        String firstId = Json.MAPPER.readTree(p.history().get(0).value()).get("id").asText();
+        assertTrue(firstId.startsWith("ls-"));
+
+        // The shipper resends the same lines: the same ids, so ClickHouse keeps one copy.
+        svc.ingestRaw(client(), body, null, "postgres_log", false, java.time.ZoneOffset.UTC);
+        assertEquals(firstId, Json.MAPPER.readTree(p.history().get(7).value()).get("id").asText());
+    }
+
+    @Test
+    void rawLinesThatCantBeStoredStillAnswer202SoTheShipperMovesOn() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        byte[] body = "2026-12-21 10:15:06.000 UTC [61] LOG:  checkpoint starting: time\nnot a log line\n".getBytes(StandardCharsets.UTF_8);
+        IngestService.Outcome o = svc.ingestRaw(client(), body, null, "postgres_log", false, java.time.ZoneOffset.UTC);
+        assertEquals(202, o.status());
+        assertEquals(0, o.accepted());
+        assertEquals(2, o.dropped());
+        assertEquals(0, p.history().size());
+    }
+
+    @Test
+    void rawTestLinesAndMysqlTemplates() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        byte[] body = "20261221 10:15:02,db1,app,10.0.0.5,12,345,QUERY,shop,'SELECT * FROM customers WHERE name = \"Priya\"',0\n".getBytes(StandardCharsets.UTF_8);
+        IngestService.Outcome o = svc.ingestRaw(client(), body, null, "mysql_audit", true, java.time.ZoneOffset.UTC);
+        assertEquals(1, o.accepted());
+        JsonNode row = Json.MAPPER.readTree(p.history().get(0).value());
+        assertEquals("test", row.get("source").asText());
+        assertEquals("SELECT * FROM customers WHERE name = ?", row.get("sql_template").asText(), "MySQL dialect: \"…\" is a value");
+    }
 }

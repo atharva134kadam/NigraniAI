@@ -20,4 +20,12 @@ public final class Ids {
     }
 
     private Ids() {}
+
+    /**
+     * A log id that is the same every time the same line arrives (a Supabase row, a server-log line a shipper
+     * resends), so it is stored once: "ls-" + a name-based UUID of client, source and the line's own key.
+     */
+    public static String fixed(String clientId, String source, String key) {
+        return "ls-" + UUID.nameUUIDFromBytes((clientId + "|" + source + "|" + key).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
 }

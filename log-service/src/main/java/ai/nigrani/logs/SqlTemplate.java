@@ -3,7 +3,13 @@ package ai.nigrani.logs;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -106,6 +112,33 @@ public final class SqlTemplate {
         t = LIST.matcher(t).replaceAll("(?)");
         t = ROWS.matcher(t).replaceAll("(?)");
         return t.isEmpty() ? null : t;
+    }
+
+    private static final String PART = "(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|[A-Za-z_][\\w$]*)";
+    private static final Pattern TABLE_REF = Pattern.compile("(?i)\\b(FROM|JOIN|INTO|UPDATE|TRUNCATE|COPY|TABLE)\\s+"
+            + "(?:(?:ONLY|LOW_PRIORITY|IGNORE|TABLE|IF\\s+(?:NOT\\s+)?EXISTS)\\s+)*(" + PART + "(?:\\." + PART + ")?)");
+    /** FROM inside EXTRACT(… FROM x), SUBSTRING(… FROM …) and the like is not a table. */
+    private static final Pattern IN_FUNCTION = Pattern.compile("(?i)\\b(?:EXTRACT|SUBSTRING|TRIM|POSITION|OVERLAY)\\s*\\([^()]*$");
+    private static final Set<String> NOT_TABLES = Set.of("SELECT", "SET", "VALUES", "LATERAL", "UNNEST", "DUAL", "ONLY", "WHERE", "ON");
+
+    /**
+     * The tables a statement (or its template) names after FROM, JOIN, INTO, UPDATE, TRUNCATE or COPY, in order,
+     * without quotes: {@code public.guests}, {@code shop.orders}. Empty if none can be read.
+     */
+    public static List<String> tables(String sql) {
+        Set<String> out = new LinkedHashSet<>();
+        if (sql == null) return new ArrayList<>(out);
+        Matcher m = TABLE_REF.matcher(sql);
+        while (m.find()) {
+            String word = m.group(1).toUpperCase(Locale.ROOT);
+            String before = sql.substring(0, m.start()).stripTrailing().toUpperCase(Locale.ROOT);
+            if (word.equals("FROM") && (before.endsWith("DISTINCT") || IN_FUNCTION.matcher(sql.substring(0, m.start())).find())) continue;
+            if (word.equals("UPDATE") && (before.endsWith(" DO") || before.endsWith(" KEY") || before.endsWith(" FOR"))) continue;
+            String name = m.group(2).replace("\"", "").replace("`", "");
+            if (NOT_TABLES.contains(name.toUpperCase(Locale.ROOT))) continue;
+            out.add(name);
+        }
+        return new ArrayList<>(out);
     }
 
     /** First 16 hex characters of the template's SHA-256. */

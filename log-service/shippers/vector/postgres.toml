@@ -1,0 +1,31 @@
+# Vector: send the PostgreSQL server log (with pgAudit lines) to NigraniAI.
+# PostgreSQL settings: see ../fluent-bit/postgres.conf (the same ones). Text log or jsonlog both work.
+#
+# Run:  NIGRANI_URL=https://logs.example.com NIGRANI_KEY=<client key> vector --config postgres.toml
+
+data_dir = "/var/lib/vector"
+
+[sources.postgres]
+type = "file"
+include = ["/var/log/postgresql/*.log"]      # jsonlog: "/var/log/postgresql/*.json" (and remove [multiline])
+read_from = "end"
+
+[sources.postgres.multiline]
+start_pattern = '^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}'
+condition_pattern = '^\s'
+mode = "continue_through"
+timeout_ms = 1000
+
+[sinks.nigrani_postgres]
+type = "http"
+inputs = ["postgres"]
+uri = "${NIGRANI_URL}/ingest?format=postgres_log"
+method = "post"
+compression = "gzip"
+encoding.codec = "json"
+encoding.only_fields = ["message"]
+framing.method = "newline_delimited"
+auth.strategy = "bearer"
+auth.token = "${NIGRANI_KEY}"
+batch.max_events = 1000
+batch.timeout_secs = 2

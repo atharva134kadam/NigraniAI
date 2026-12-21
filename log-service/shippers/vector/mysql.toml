@@ -1,0 +1,56 @@
+# Vector: send MySQL / MariaDB audit, slow query and error logs to NigraniAI.
+# Database settings: see ../fluent-bit/mysql.conf (the same ones). If the server's time isn't UTC, add
+# &tz=+05:30 (or your offset) to the two uris below.
+#
+# Run:  NIGRANI_URL=https://logs.example.com NIGRANI_KEY=<client key> vector --config mysql.toml
+
+data_dir = "/var/lib/vector"
+
+[sources.mysql_audit]
+type = "file"
+include = ["/var/log/mysql/server_audit.log"]
+read_from = "end"
+
+[sources.mysql_slow]
+type = "file"
+include = ["/var/log/mysql/slow.log"]
+read_from = "end"
+
+[sources.mysql_slow.multiline]
+start_pattern = '^# Time:'
+condition_pattern = '^# Time:'
+mode = "halt_before"
+timeout_ms = 1000
+
+[sources.mysql_error]
+type = "file"
+include = ["/var/log/mysql/error.log"]
+read_from = "end"
+
+[sinks.nigrani_mysql_audit]
+type = "http"
+inputs = ["mysql_audit"]
+uri = "${NIGRANI_URL}/ingest?format=mysql_audit"
+method = "post"
+compression = "gzip"
+encoding.codec = "json"
+encoding.only_fields = ["message"]
+framing.method = "newline_delimited"
+auth.strategy = "bearer"
+auth.token = "${NIGRANI_KEY}"
+batch.max_events = 1000
+batch.timeout_secs = 2
+
+[sinks.nigrani_mysql_log]
+type = "http"
+inputs = ["mysql_slow", "mysql_error"]
+uri = "${NIGRANI_URL}/ingest?format=mysql_log"
+method = "post"
+compression = "gzip"
+encoding.codec = "json"
+encoding.only_fields = ["message"]
+framing.method = "newline_delimited"
+auth.strategy = "bearer"
+auth.token = "${NIGRANI_KEY}"
+batch.max_events = 1000
+batch.timeout_secs = 2
