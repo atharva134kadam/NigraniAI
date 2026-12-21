@@ -305,7 +305,12 @@ def log_facts(client, token, own_store):
         app = {"state": "off", "last_ago": None}
     if app["state"] == "off" and not shared:
         app["state"] = "waiting"                     # the log service was chosen in setup; nothing can be read yet
-    activity = _latest(lambda: gr_get("database_logs", newest, token)) if shared else {"state": "off", "last_ago": None}
+    if shared:
+        activity = _latest(lambda: gr_get("database_logs", newest, token))
+    elif own_store:                                  # database activity sent to the log service (contract C9); test lines don't count
+        activity = _latest(lambda: log_store.select(newest, CLIENT_ID, table="database_logs")[0])
+    else:
+        activity = {"state": "off", "last_ago": None}
     return app, activity
 
 
@@ -631,12 +636,44 @@ def lookup_customers(q):
 
 
 # ---------------------------------------------------------------- breach detection (NigraniAI logs, caller's token)
+def clickhouse_reads(table):
+    """True when `table` is read from ClickHouse: activity_logs whenever LOG_STORE=clickhouse; database_logs only
+    for a client whose logs go to the log service (ShopSmart's database activity stays in the shared tables)."""
+    if not log_store.enabled():
+        return False
+    return table == "activity_logs" or (table == "database_logs" and (CLIENT.get("logs") or {}).get("source") == "log_service")
+
+
+_facts = {"at": 0.0, "value": None}
+
+
+def table_facts():
+    """{bare table name: {personal_data, data_category}} from the client's own schema, for database_logs rows the
+    log service stored without them (it doesn't know the schema). The same column rules as the data map
+    (classify_columns); read again every 10 minutes. None if the schema can't be read (the stored values stand)."""
+    if time.time() - _facts["at"] < 600 and _facts["value"] is not None:
+        return _facts["value"]
+    try:
+        schema = DB.schema()
+    except Exception as e:
+        sys.stderr.write(f"[consent] table facts: the client's schema can't be read: {type(e).__name__}: {e}\n")
+        return _facts["value"]
+    out = {}
+    for table, cols in schema.items():
+        kinds = {k for _, (k, _sev) in classify_columns(table, [c["name"] for c in cols])}
+        cat = "credentials" if "credentials" in kinds else "financial" if "financial / ID" in kinds else "personal_data" if kinds else None
+        out[table.split(".")[-1].lower()] = {"personal_data": bool(kinds), "data_category": cat}
+    _facts.update(at=time.time(), value=out)
+    return out
+
+
 def gr_get(table, params, token):
     """Read NigraniAI with the signed-in user's own JWT, so its RLS policies apply.
-    With LOG_STORE=clickhouse, activity_logs comes from ClickHouse instead (log_store.py); callers have
-    already passed the route's access check."""
-    if table == "activity_logs" and log_store.enabled():
-        return log_store.select(list(params), CLIENT_ID)[0]
+    With LOG_STORE=clickhouse, the log tables come from ClickHouse instead (clickhouse_reads, log_store.py);
+    callers have already passed the route's access check."""
+    if clickhouse_reads(table):
+        facts = table_facts() if table == "database_logs" else None
+        return log_store.select(list(params), CLIENT_ID, table=table, facts=facts)[0]
     url = f"{AUTH_URL}/rest/v1/{urllib.parse.quote(table)}?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"apikey": AUTH_ANON, "Authorization": f"Bearer {token}", "Accept-Profile": GR_SCHEMA})
     for attempt in range(3):
@@ -750,6 +787,12 @@ def window_lines(since, token):
         return c["value"]
     out = {}
     for table in ("activity_logs", "database_logs"):
+        if clickhouse_reads(table):
+            try:
+                out[table] = log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "0")], CLIENT_ID, count=True, table=table)[1]
+            except Exception:
+                out[table] = None
+            continue
         url = f"{AUTH_URL}/rest/v1/{table}?" + urllib.parse.urlencode([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")])
         req = urllib.request.Request(url, headers={"apikey": AUTH_ANON, "Authorization": f"Bearer {token}", "Accept-Profile": GR_SCHEMA, "Prefer": "count=exact"})
         try:
@@ -4670,7 +4713,7 @@ ROUTE_ACTIONS = [
     ("GET", r"/api/evidence", ("readiness:VerifyIntegrity", "readiness:Read")),
     ("GET", r"/api/datamap", ("datamap:Read", "readiness:Read")),
     ("GET", r"/api/pii", ("datamap:Read", "telemetry:ReadLogs", "readiness:Read")),
-    ("GET|HEAD", r"/api/logs/activity_logs", ("telemetry:ReadLogs", "dashboard:View", "breach:ReadSignals")),
+    ("GET|HEAD", r"/api/logs/(activity_logs|database_logs)", ("telemetry:ReadLogs", "dashboard:View", "breach:ReadSignals")),
     ("POST", r"/api/pii/scan", "datamap:Scan"),
     ("POST", r"/api/pii/logs", ("telemetry:ReadLogs", "datamap:Read")),
     ("PUT", r"/api/pii/feedback", "datamap:Edit"),
@@ -5021,8 +5064,12 @@ def log_status(token):
         return {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": False,
                 "last_line_at": None, "lines_24h": 0}
     if log_store.enabled():
-        last = log_store.select([("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], cid)[0]
-        n = log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")], cid, count=True)[1]
+        # The wizard's sample lines (?test=1) count here: they are what proves the key and address work.
+        last, n = [], 0
+        for table in ("activity_logs", "database_logs"):
+            last += log_store.select([("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], cid, table=table, include_test=True)[0]
+            n += log_store.select([("select", "id"), ("logged_at", f"gte.{since}"), ("limit", "1")], cid, count=True, table=table, include_test=True)[1]
+        last = sorted(last, key=lambda r: r["logged_at"], reverse=True)[:1]
     else:
         last = gr_get("activity_logs", [("select", "logged_at"), ("order", "logged_at.desc"), ("limit", "1")], token)
         url = f"{AUTH_URL}/rest/v1/activity_logs?" + urllib.parse.urlencode([("select", "id"), ("logged_at", f"gte.{since}")])
@@ -5153,6 +5200,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path)
         if path.path == "/api/health":
             return self.send(200, {"ok": True, "shop_configured": DB.configured(), "log_store": log_store.settings()["store"],
+                                   "log_tables": [t for t in log_store.TABLES if clickhouse_reads(t)],
                                    "setup_required": SETUP_MODE})
         if path.path == "/api/billing":
             return self.billing("GET", path.path)
@@ -5161,8 +5209,8 @@ class Handler(BaseHTTPRequestHandler):
         user = self.guard()
         if not user:
             return
-        if path.path == "/api/logs/activity_logs":
-            return self.logs(path.query)
+        if path.path in ("/api/logs/activity_logs", "/api/logs/database_logs"):
+            return self.logs(path.query, table=path.path.rsplit("/", 1)[-1])
         try:
             if path.path == "/api/readiness":
                 return self.send(200, {"history": read_readiness()[-20:]})
@@ -5286,25 +5334,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         """Only for counting logs (Prefer: count=exact), as Log Telemetry does against Supabase."""
         path = urllib.parse.urlparse(self.path)
-        if path.path != "/api/logs/activity_logs":
+        if path.path not in ("/api/logs/activity_logs", "/api/logs/database_logs"):
             self.send_response(404)
             self.cors()
             self.end_headers()
             return
         if self.guard():
-            self.logs(path.query, head=True)
+            self.logs(path.query, head=True, table=path.path.rsplit("/", 1)[-1])
 
-    def logs(self, query, head=False):
-        """activity_logs in PostgREST syntax, answered from ClickHouse (log_store.py). Only with LOG_STORE=clickhouse:
-        otherwise the pages read Supabase directly and this route is not used."""
-        if not log_store.enabled():
-            return self.send(409, {"error": "Logs are read from Supabase (LOG_STORE is not clickhouse)."})
+    def logs(self, query, head=False, table="activity_logs"):
+        """A log table in PostgREST syntax, answered from ClickHouse (log_store.py). Only when this copy reads that
+        table from ClickHouse (clickhouse_reads): otherwise the pages read Supabase directly and this route is not used."""
+        if not clickhouse_reads(table):
+            return self.send(409, {"error": f"{table} is read from Supabase here, not from ClickHouse."})
         pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
         if head:
             pairs.append(("limit", "0"))           # only the count is wanted
         want_count = "count=exact" in (self.headers.get("Prefer") or "")
         try:
-            rows, total = log_store.select(pairs, CLIENT_ID, count=want_count or head)
+            rows, total = log_store.select(pairs, CLIENT_ID, count=want_count or head, table=table,
+                                           facts=table_facts() if table == "database_logs" else None)
         except log_store.QueryError as e:
             return self.send(400, {"message": str(e)})
         except Exception as e:

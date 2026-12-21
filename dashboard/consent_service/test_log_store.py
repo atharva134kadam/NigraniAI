@@ -81,6 +81,47 @@ class Translate(unittest.TestCase):
         self.assertEqual(ls.content_range([], 0, 0), "*/0")
 
 
+FACTS = {"guests": {"personal_data": True, "data_category": "personal_data"},
+         "payments": {"personal_data": True, "data_category": "financial"},
+         "rooms": {"personal_data": False, "data_category": None}}
+
+
+class DatabaseLogs(unittest.TestCase):
+    def build(self, pairs, **kw):
+        s, c, p, _ = ls.build(pairs, "hotel", "database_logs", FACTS, **kw)
+        return s, c, p
+
+    def test_reads_its_own_table_and_columns(self):
+        s, c, _ = self.build([("select", "id,operation,db_table,row_count,slow"), ("operation", "eq.SELECT"), ("order", "logged_at.desc")])
+        self.assertIn("FROM nigrani.database_logs", s)
+        self.assertIn("FROM nigrani.database_logs", c)
+        self.assertTrue(s.endswith("LIMIT 1000 OFFSET 0"))
+        with self.assertRaises(ls.QueryError):
+            self.build([("select", "http_status")])                     # an activity_logs column
+        with self.assertRaises(ls.QueryError):
+            ls.build([("select", "sql_template")], "hotel")             # a database_logs column, asked of activity_logs
+
+    def test_personal_data_and_category_come_from_the_schema(self):
+        s, _, p = self.build([("select", "db_table,personal_data,data_category"), ("personal_data", "is.true"),
+                              ("order", "data_category.asc")])
+        self.assertIn("ifNull(personal_data, has(", s)
+        self.assertIn("AS personal_data", s)
+        self.assertIn("ifNull(data_category, nullIf(transform(", s)
+        self.assertIn("['guests','payments']", p.values())
+        self.assertIn("['personal_data','financial']", p.values())
+        self.assertRegex(s, r"ORDER BY ifNull\(data_category.* ASC, id ASC")
+
+    def test_without_facts_the_stored_values_are_used(self):
+        s, _, _ = ls.build([("select", "personal_data"), ("personal_data", "is.true")], "hotel", "database_logs")[:3]
+        self.assertIn("SELECT personal_data FROM", s)
+        self.assertIn("personal_data = true", s)
+
+    def test_test_lines_are_left_out_unless_asked(self):
+        self.assertIn("source != 'test'", self.build([("select", "id")])[0])
+        self.assertIn("source != 'test'", sql([("select", "id")])[0])
+        self.assertNotIn("source != 'test'", self.build([("select", "id")], include_test=True)[0])
+
+
 @unittest.skipUnless(os.getenv("LOG_STORE_TEST_URL"), "set LOG_STORE_TEST_URL to run against ClickHouse")
 class Live(unittest.TestCase):
     @classmethod
@@ -101,6 +142,33 @@ class Live(unittest.TestCase):
             older, _ = ls.select([("select", "id"), ("and", f'(or(logged_at.lt."{r["logged_at"]}",and(logged_at.eq."{r["logged_at"]}",id.lt."{r["id"]}")))'),
                                   ("order", "logged_at.desc,id.desc"), ("limit", "5")], "shopsmart")
             self.assertNotIn(r["id"], [x["id"] for x in older])
+
+    def test_database_logs_with_filled_columns(self):
+        cid = "test-logstore-m35"
+        rows = [
+            {"id": "t-1", "source": "pgaudit", "db_table": "public.guests", "operation": "SELECT", "row_count": 40},
+            {"id": "t-2", "source": "pgaudit", "db_table": "public.rooms", "operation": "UPDATE", "row_count": 1},
+            {"id": "t-3", "source": "mysql_audit", "db_table": "shop.Payments", "operation": "SELECT", "row_count": 2},
+            {"id": "t-4", "source": "test", "db_table": "public.guests", "operation": "SELECT", "row_count": 1},
+        ]
+        body = "\n".join(__import__("json").dumps({"client_id": cid, "logged_at": f"2026-12-21 10:00:0{i}", "ingested_at": "2026-12-21 10:00:10",
+                                                    "service": "hotel_db", "level": "INFO", "event": "db_query", "is_demo": False, "pii_masked": False,
+                                                    "message": "m", "details": "{}", "source_file": "t", "line_no": 0, "processing_status": "pending", **r})
+                          for i, r in enumerate(rows))
+        ls._run("INSERT INTO nigrani.database_logs FORMAT JSONEachRow\n" + body, {})
+        try:
+            got, total = ls.select([("select", "id,db_table,personal_data,data_category"), ("order", "logged_at.asc")], cid, count=True,
+                                   table="database_logs", facts=FACTS)
+            self.assertEqual(total, 3, "the test line is left out")
+            by = {r["id"]: r for r in got}
+            self.assertEqual((by["t-1"]["personal_data"], by["t-1"]["data_category"]), (True, "personal_data"))
+            self.assertEqual((by["t-2"]["personal_data"], by["t-2"]["data_category"]), (False, None))
+            self.assertEqual(by["t-3"]["data_category"], "financial", "schema and case don't matter")
+            hits, _ = ls.select([("select", "id"), ("personal_data", "is.true"), ("row_count", "gte.10")], cid, table="database_logs", facts=FACTS)
+            self.assertEqual([r["id"] for r in hits], ["t-1"])
+            self.assertEqual(ls.select([("select", "id")], cid, count=True, table="database_logs", include_test=True)[1], 4)
+        finally:
+            ls._run(f"ALTER TABLE nigrani.database_logs DELETE WHERE client_id = '{cid}' SETTINGS mutations_sync = 1", {})
 
     def test_other_clients_see_nothing(self):
         rows, total = ls.select([("select", "id")], "no-such-client", count=True)

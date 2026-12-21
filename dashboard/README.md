@@ -1046,7 +1046,7 @@ checks the folder rules; `tests/test_templates.py` checks every template and tha
 | `<prefix>DB_KIND` | no (`supabase`) | the client's database: `supabase`, `postgres` or `mysql`. `<prefix>` is `database.env_prefix` in `client.json` (`SHOP_` for ShopSmart) |
 | `<prefix>SUPABASE_URL`, `<prefix>SUPABASE_SERVICE_KEY` | for Supabase | the client's database, read-only |
 | `<prefix>DB_URL` | for PostgreSQL / MySQL | a read-only login: `postgresql://user:password@host:5432/db` or `mysql://…`. Every page reads through `connectors/` |
-| `LOG_STORE` | no (`supabase`) | where application logs are read from: `supabase` or `clickhouse` (see §11) |
+| `LOG_STORE` | no (`supabase`) | where the logs are read from: `supabase` or `clickhouse` (see §11; with `clickhouse`, database activity too for a client on the log service) |
 | `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | with `LOG_STORE=clickhouse` | the ClickHouse filled by `log-service/` (default `http://localhost:8123`, `nigrani`) |
 | `CENTRAL_URL`, `CENTRAL_ANON_KEY`, `CENTRAL_CLIENT_KEY` | optional central reporting | where this copy sends its health summary, and its key |
 | `CENTRAL_REPORT_MINUTES` | no (15) | how often this copy reports to the provider |
@@ -1120,7 +1120,21 @@ pages already send and answers them from ClickHouse (`consent_service/log_store.
 ClickHouse keeps the last 90 days; older logs move each night to the log service's archive files (kept 400
 days; `log-service/README.md` section 7), so with `clickhouse` the pages and scans cover the last 90 days.
 
-What stays in Supabase: sign-in, `database_logs`, and the flags Supabase computes on its own copy of the logs
+**Database activity** (`database_logs`, contract C9) is read from ClickHouse's `nigrani.database_logs` too, for a
+client whose `client.json` has `"logs": {"source": "log_service"}` (its database's audit and server logs, or its
+Supabase logs, sent to the log service). The same way: the service's reads (breach detectors on database
+activity, data map, evidence, the page plan's "Database activity" source) and the pages' reads through
+`GET`/`HEAD /api/logs/database_logs`. `/api/health` lists the tables read from ClickHouse in `log_tables`,
+and the pages follow it. ShopSmart (`guardrail_tables`) keeps reading `database_logs` from Supabase.
+
+- The log service doesn't know the client's schema, so a row's `personal_data` and `data_category` are filled
+  when it is read, from the client's own tables with the same column rules as the data map
+  (`table_facts` in `server.py`: credentials, then financial / ID, then any other personal column). Schema
+  names and case don't matter: `public.Guests` and `guests` are the same table.
+- The wizard's sample lines (`source: test`) are left out of every page and scan; only the wizard's "logs are
+  arriving" check counts them.
+
+What stays in Supabase: sign-in, ShopSmart's `database_logs`, and the flags Supabase computes on its own copy of the logs
 (`compliance_alerts`, `rule_*` views). Logs imported from Supabase keep their ids, so those flags still show;
 lines that arrive only through the log service don't get them yet.
 

@@ -6,15 +6,19 @@ const DASH_URL = (CFG.DASHBOARD_URL || "").replace(/\/$/, "");
 const DASH_KEY = CFG.DASHBOARD_ANON_KEY || "";
 const DB_SCHEMA = CFG.DB_SCHEMA || "guardrail";
 
-// Where application logs (activity_logs) are read from. The service says so in /api/health: "supabase" (the
-// pages query Supabase directly) or "clickhouse" (the same queries go to the service, which answers from
-// ClickHouse: consent_service/log_store.py). Every other table is always read from Supabase.
+// Where the log tables are read from. The service says so in /api/health: "log_tables" lists the ones it answers
+// from ClickHouse (consent_service/log_store.py): activity_logs with LOG_STORE=clickhouse, and database_logs too
+// for a client whose logs go to the log service. The pages send the same queries either way. Every other table,
+// and a log table not in the list, is read from Supabase.
 const LogStore = (() => {
   const base = (CFG.CONSENT_API || "http://localhost:8091").replace(/\/$/, "");
-  let mode = null;
-  const which = () => mode || (mode = fetch(`${base}/api/health`).then((r) => r.json()).then((j) => j.log_store || "supabase").catch(() => { mode = null; return "supabase"; }));
+  let health = null;
+  const load = () => health || (health = fetch(`${base}/api/health`).then((r) => r.json())
+    .then((j) => ({ store: j.log_store || "supabase", tables: j.log_tables || (j.log_store === "clickhouse" ? ["activity_logs"] : []) }))
+    .catch(() => { health = null; return { store: "supabase", tables: [] }; }));
+  const which = async () => (await load()).store;
   async function url(table) {
-    return table === "activity_logs" && (await which()) === "clickhouse" ? new URL(`${base}/api/logs/activity_logs`) : new URL(`${DASH_URL}/rest/v1/${table}`);
+    return (await load()).tables.includes(table) ? new URL(`${base}/api/logs/${table}`) : new URL(`${DASH_URL}/rest/v1/${table}`);
   }
   return { url, which };
 })();

@@ -137,10 +137,12 @@ readable but not activity (a checkpoint, a `SET`) is dropped and counted in `dro
 
 ## 7. What changes for the others
 
-- **Member 1:** detectors with `source: "database_logs"` and the Data map read ClickHouse's `database_logs`
-  for clients whose `client.json` has `"logs": {"source": "log_service"}`, filling `personal_data` and
-  `data_category` from the entity map. The page plan's `db_activity` source turns `ok` when a `database_logs`
-  row arrives whose `source` is not `test`.
+- **Member 1 (done in the dashboard, `log_store.py`):** detectors with `source: "database_logs"`, the Data map,
+  evidence and the pages read ClickHouse's `database_logs` for clients whose `client.json` has
+  `"logs": {"source": "log_service"}`. `personal_data` and `data_category` are filled at read time from the
+  client's own schema (the data map's column rules) when a row has none. The page plan's `db_activity` source
+  turns `ok` when a `database_logs` row arrives whose `source` is not `test`; `test` rows are left out of
+  every page and scan.
 - **Member 2:** the audit setup guides (pgAudit, MySQL audit) end with the `log_line_prefix` above and the
   shipper config to use.
 - **ShopSmart:** nothing changes. It keeps reading NigraniAI's shared Supabase tables.

@@ -147,6 +147,9 @@ public final class Main {
                 ingest = new IngestService(Receiver.producer(cfg.kafka()), cfg.topic());
             }
             SupabasePuller p = new SupabasePuller(c.id, c.supabase, token, new SupabaseLogs(apiBase), ingest, stateDir, java.time.Clock.systemUTC());
+            Metrics.read("nigrani_supabase_lines_total", p::queuedTotal, "client", c.id);
+            Metrics.read("nigrani_supabase_last_success_seconds", () -> p.lastSuccess() == null ? Double.NaN
+                    : (System.currentTimeMillis() - p.lastSuccess().toEpochMilli()) / 1000.0, "client", c.id);
             Thread t = new Thread(p, "supabase-" + c.id);
             t.setDaemon(false);
             t.start();
@@ -180,6 +183,10 @@ public final class Main {
                 : new ClickHouseSink(cfg.clickhouseUrl(), cfg.clickhouseUser(), cfg.clickhousePassword(),
                         cfg.outDir().resolveSibling("dead-letter")).ensureSchema();
         Writer w = new Writer(new KafkaConsumer<>(p), cfg.topic(), sink);
+        Metrics.read("nigrani_rows_written_total", w::written);
+        Metrics.read("nigrani_rows_skipped_total", w::skipped);
+        Metrics.read("nigrani_write_failures_total", w::failures);
+        Metrics.read("nigrani_writer_lag_rows", w::lag);
         if (cfg.sink().equals("clickhouse") && cfg.archiveDaily()) scheduleArchive(cfg);
         Thread t = new Thread(() -> {
             try {

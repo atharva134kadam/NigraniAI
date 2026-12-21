@@ -90,6 +90,7 @@ public final class Writer implements Runnable {
     /** One poll + flush-if-due step (also used by the tests). */
     void pollOnce(Duration timeout) {
         ConsumerRecords<String, String> recs = consumer.poll(timeout);
+        lag = lagOf(consumer);
         for (ConsumerRecord<String, String> r : recs) {
             if (buffer.isEmpty()) batchStarted = System.currentTimeMillis();
             buffer.add(r);
@@ -174,6 +175,25 @@ public final class Writer implements Runnable {
     }
 
     public long written() { return written.get(); }
+
+    /** Lines waiting in Kafka (largest partition), as the consumer last saw it; NaN before the first poll. */
+    public double lag() { return lag; }
+
+    private volatile double lag = Double.NaN;
+
+    private static double lagOf(Consumer<String, String> c) {
+        try {
+            for (var e : c.metrics().entrySet()) {
+                if (e.getKey().name().equals("records-lag-max") && e.getKey().tags().get("topic") == null) {
+                    Object v = e.getValue().metricValue();
+                    if (v instanceof Double d && !d.isNaN() && d >= 0) return d;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // the mock consumer in tests has no metrics
+        }
+        return Double.NaN;
+    }
 
     public long skipped() { return skipped.get(); }
 

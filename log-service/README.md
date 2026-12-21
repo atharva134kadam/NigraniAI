@@ -256,7 +256,35 @@ with the query above.
 example `aws s3 sync data/archive s3://<bucket>/archive` nightly, with S3 Object Lock for tamper-proof
 storage). The archiver can write to S3 directly once a server is chosen.
 
-## 8. Settings (environment variables, all optional)
+## 8. Watching it: `/metrics` and the load test
+
+`GET /metrics` shows the service's numbers in the Prometheus text format, which any monitoring tool reads (and a
+person can too): requests and how long they took, lines accepted per client and table, refused, dropped (raw
+database lines that are not activity) and masked, whether Kafka answers, rows the writer stored, replays it
+skipped, failed writes (each is retried), lines still waiting in Kafka, and each Supabase puller's lines and
+time since its last fetch. Labels are client ids, tables, formats and statuses, never anything from a log line.
+It answers this machine only, unless `NIGRANI_METRICS_TOKEN` is set: then it needs that token as a Bearer token.
+Run `all` (or `receiver` with the writer in the same process) to see the writer's numbers.
+
+```bash
+curl -s localhost:8095/metrics | grep -v '^#'
+```
+
+**Load test** (`tools/load_test.py`, standard library only): sends lines at a steady rate (one in ten is database
+activity, one in twenty carries an email), retries 429 / 503 as a shipper would, then counts that run's rows in
+ClickHouse and fails if any accepted line is missing or the rate didn't hold.
+
+```bash
+NIGRANI_KEY=<key> python3 tools/load_test.py --client <client_id> --rate 2000 --minutes 10
+python3 tools/load_test.py --client <client_id> --cleanup <run id>       # remove that run's rows
+```
+
+Result on a laptop (Apple M-series, one Kafka broker, one ClickHouse, all in Docker; 21 Dec 2026): **1,200,000
+lines at 2,000 a second for 10 minutes, all 1,200,000 stored, 0 lost, 0 retries**; POST /ingest (200 lines)
+took 9 ms at the median, 24 ms at p95, 108 ms at p99; the writer kept up (4,280 lines waiting in Kafka when checked mid-run, all stored seconds after the last line).
+Every one of the 60,000 emails was masked and every database statement stored without its values.
+
+## 9. Settings (environment variables, all optional)
 
 | Variable | Default | |
 |---|---|---|
@@ -276,8 +304,9 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `NIGRANI_STATE_DIR` | `data/state` | the Supabase pullers' bookmarks |
 | `NIGRANI_SUPABASE_API` | `https://api.supabase.com` | Supabase Management API address |
 | the client's `token_env` | | that client's Supabase access token (Logs: read only) |
+| `NIGRANI_METRICS_TOKEN` | | if set, `GET /metrics` needs it (Bearer); if not, only this machine can read it |
 
-## 9. Code map
+## 10. Code map
 
 | File | Does |
 |---|---|
@@ -304,9 +333,11 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `clickhouse-schema.sql` | the ClickHouse tables (created on start) |
 | `Topics.java` | creates the topic with its 7-day / 1 GB limit |
 | `Check.java` | the `check` dry run |
+| `Metrics.java` | the counters behind `GET /metrics` |
+| `tools/load_test.py` | the load test (section 8) |
 
-Tests: `mvn test` (84 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
-PostgreSQL, MySQL and MariaDB log readers, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
+Tests: `mvn test` (88 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
 lines, crashes, half-written files, removal after 400 days, test lines after 1 day).
 
@@ -314,8 +345,9 @@ lines, crashes, half-written files, removal after 400 days, test lines after 1 d
 
 - **Supabase puller on a real project:** built and tested against a fake of the documented logs API; the
   first run with a real token still has to confirm the field names and time format.
-- **Archive to S3:** the archive is a local folder today (section 7).
-- **Load test** (2,000 lines/s for 10 min), a `/metrics` endpoint, and an OpenTelemetry Collector example.
+- **Archive to S3:** the archive is a local folder today (section 7); the copy to S3 comes with the
+  production server (M3-6).
+- **An OpenTelemetry Collector example** next to the Fluent Bit and Vector ones.
 - **Shippers for cloud databases** that keep logs in the cloud's own log store (Amazon CloudWatch, Google
   Cloud Logging): today the shipper has to read the log file.
 - **Production Kafka:** more than one broker, TLS and authentication, before it holds real clients' logs.
