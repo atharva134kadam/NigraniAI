@@ -315,6 +315,177 @@ class Connector(ABC):
     def close(self) -> None:
         """Release connections."""
 
+    # ------------------------------------------------------------------ connector calls v2 (contract C8)
+    # Written once here on top of count/select/primary_key, so every connector has them; the SQL connectors
+    # replace estimate and linked with one statement each.
+
+    EXACT_BELOW = 100_000          # estimate(): tables smaller than this are counted exactly
+    MAX_PERSONS = 1000             # linked(): person keys per call
+
+    def estimate(self, table: str) -> dict:
+        """About how many rows the table has, quickly: {"rows": n, "exact": bool}. Big tables are estimated
+        from the database's statistics instead of counted (a COUNT(*) over millions of rows is slow)."""
+        return {"rows": self.count(table), "exact": True}
+
+    def page(self, table: str, columns: str | list = "*", where: list | None = None,
+             after: dict | None = None, limit: int | None = None) -> dict:
+        """One page of rows in primary-key order, and the cursor for the next one:
+        {"rows": [...], "next": cursor or None}. Pass "next" back as `after`. Each page is found through the
+        key (key > last key seen), so page 1,000 is as fast as page 1 and no row is skipped or repeated even
+        while rows are added. A table without a primary key falls back to offsets ({"offset": n} cursors)."""
+        limit = normalise_limit(limit, 1000, 100000)
+        validate_where(where)
+        pk = self.primary_key(table)
+        if after is not None and (not isinstance(after, dict) or not (set(after) <= {"after", "offset"}) or len(after) != 1):
+            raise ConnectorError("after must be the cursor a previous page returned.")
+        if not pk:
+            offset = normalise_offset((after or {}).get("offset", 0))
+            rows = self.select(table, columns, where, None, limit, offset)
+            return {"rows": rows, "next": {"offset": offset + len(rows)} if len(rows) == limit else None}
+
+        wanted = parse_columns(columns)
+        fetch = "*" if wanted is None else wanted + [c for c in pk if c not in wanted]
+        order = ", ".join(pk)
+        base = list(where or [])
+        last = (after or {}).get("after")
+        if last is None:
+            rows = self.select(table, fetch, base, order, limit)
+        else:
+            if not isinstance(last, list) or len(last) != len(pk):
+                raise ConnectorError("after does not match this table's primary key.")
+            # (k1, k2, ..., kn) > (v1, ..., vn) as n plain filters: k1 = v1 AND ... AND k(i) > v(i), for i = n..1.
+            # Each part comes back in key order and every row of part i sorts before every row of part i-1.
+            rows = []
+            for i in range(len(pk) - 1, -1, -1):
+                cond = [[pk[j], "eq", last[j]] for j in range(i)] + [[pk[i], "gt", last[i]]]
+                rows += self.select(table, fetch, base + cond, ", ".join(pk[i:]) if i else order, limit - len(rows))
+                if len(rows) >= limit:
+                    break
+        nxt = {"after": [rows[-1].get(c) for c in pk]} if len(rows) == limit else None
+        if wanted is not None:
+            rows = [{c: r.get(c) for c in wanted} for r in rows]
+        return {"rows": rows, "next": nxt}
+
+    def linked(self, path: list, persons: list, columns: str | list = "*", where: list | None = None,
+               limit: int | None = None) -> list[dict]:
+        """Rows of the path's first table that belong to the given people, following the link path hop by hop
+        (contract C6: invoice -> appointment -> patient). Each row gets "_person": the person key it reached.
+        `where` filters the first table. A row linked to two of the people comes back once for each."""
+        hops = normalise_path(path)
+        persons = normalise_persons(persons, self.MAX_PERSONS)
+        limit = normalise_limit(limit, 1000, 100000)
+        validate_where(where)
+        if PERSON_KEY in (parse_columns(columns) or []):
+            raise ConnectorError(f"{PERSON_KEY} is added by linked(); don't ask for it.")
+        if not persons:
+            return []
+        # Walk back from the people: at each hop, which values of the hop's own "to" column lead to whom.
+        # reach: value at this level (as _k) -> (the value as the database gave it, {person _k: person key})
+        reach = {_k(p): (p, {_k(p): p}) for p in persons}
+        for i in range(len(hops) - 1, 0, -1):
+            h, prev = hops[i], hops[i - 1]
+            nxt: dict = {}
+            values = [v for v, _ in reach.values()]
+            for row in self._rows_where_in(h["table"], [h["column"], prev["to_column"]], h["column"], values, None):
+                to = row[prev["to_column"]]
+                if to is None:
+                    continue
+                for pk_, p in reach.get(_k(row[h["column"]]), (None, {}))[1].items():
+                    nxt.setdefault(_k(to), (to, {}))[1][pk_] = p
+            reach = nxt
+            if not reach:
+                return []
+        first = hops[0]
+        wanted = parse_columns(columns)
+        fetch = "*" if wanted is None else wanted + ([first["column"]] if first["column"] not in wanted else [])
+        out = []
+        for row in self._rows_where_in(first["table"], fetch, first["column"], [v for v, _ in reach.values()], where):
+            for p in reach.get(_k(row[first["column"]]), (None, {}))[1].values():
+                r = dict(row) if wanted is None else {c: row.get(c) for c in wanted}
+                r[PERSON_KEY] = p
+                out.append(r)
+                if len(out) >= limit:
+                    return out
+        return out
+
+    def count_linked(self, path: list, persons: list, where: list | None = None) -> dict:
+        """How many rows of the path's first table belong to each person: {str(person key): n}; every person
+        asked about is in the answer (0 when nothing links to them)."""
+        persons = normalise_persons(persons, self.MAX_PERSONS)
+        counts = {str(p): 0 for p in persons}
+        first = normalise_path(path)[0]["table"]
+        pk = self.primary_key(first)
+        cols = pk or [normalise_path(path)[0]["column"]]
+        for r in self.linked(path, persons, cols, where, 100000):
+            counts[str(r[PERSON_KEY])] += 1
+        return counts
+
+    def _rows_where_in(self, table: str, columns, key: str, values: list, where: list | None):
+        """Every row whose `key` is one of `values` (asked 500 at a time, each batch paged by primary key)."""
+        values = [v for v in values if v is not None]
+        for i in range(0, len(values), 500):
+            cond = list(where or []) + [[key, "in", values[i:i + 500]]]
+            after = None
+            while True:
+                pg = self.page(table, columns, cond, after, 1000)
+                yield from pg["rows"]
+                after = pg["next"]
+                if after is None:
+                    break
+
+
+PERSON_KEY = "_person"
+MAX_HOPS = 4
+
+
+def _k(v):
+    """A value as a dictionary key that matches across drivers (5 and "5" are the same person key)."""
+    return None if v is None else str(v)
+
+
+def normalise_path(path) -> list[dict]:
+    """A C6 link path, in either form, as hops {table, column, to_table, to_column}:
+    [{"table": "invoices", "column": "appointment_id", "to": "appointments.id"}, ...] (the file form) or
+    [{"table", "column", "to_table", "to_column"}, ...] (as client_config reads it). Each hop must start at the
+    table where the one before it ended."""
+    if not isinstance(path, list) or not 1 <= len(path) <= MAX_HOPS:
+        raise ConnectorError(f"path must be a list of 1 to {MAX_HOPS} hops.")
+    hops = []
+    for i, h in enumerate(path):
+        if not isinstance(h, dict):
+            raise ConnectorError(f"path[{i}] must be an object.")
+        if "to" in h:
+            to = h["to"]
+            if not isinstance(to, str) or "." not in to:
+                raise ConnectorError(f"path[{i}].to must be 'table.column'.")
+            to_table, to_column = to.rsplit(".", 1)
+            if "." in to_table:                                  # schema-qualified: public.bookings.id
+                to_table = to_table.rsplit(".", 1)[1]
+        else:
+            to_table, to_column = h.get("to_table"), h.get("to_column")
+        hop = {"table": h.get("table"), "column": h.get("column"), "to_table": to_table, "to_column": to_column}
+        for k, v in hop.items():
+            validate_ident(v, f"path[{i}].{k}")
+        if hops and hop["table"] != hops[-1]["to_table"]:
+            raise ConnectorError(f"path[{i}] must start at {hops[-1]['to_table']!r}, where the hop before it ends.")
+        hops.append(hop)
+    return hops
+
+
+def normalise_persons(persons, maximum: int) -> list:
+    if not isinstance(persons, (list, tuple)):
+        raise ConnectorError("persons must be a list of person keys.")
+    if len(persons) > maximum:
+        raise ConnectorError(f"At most {maximum} persons per call.")
+    out, seen = [], set()
+    for p in persons:
+        if p is None or isinstance(p, (dict, list, bool)):
+            raise ConnectorError("Each person key must be a string or a number.")
+        if _k(p) not in seen:
+            seen.add(_k(p))
+            out.append(p)
+    return out
+
 
 def normalise_limit(limit, default: int, maximum: int) -> int:
     if limit is None:
@@ -539,16 +710,16 @@ class SQLConnector(Connector):
             raise ConnectorError(f"Column {column!r} does not exist in table {table!r}.")
 
     # ---- SQL
-    def _where_sql(self, table: str, columns: dict, where: list, params: list) -> str:
+    def _where_sql(self, table: str, columns: dict, where: list, params: list, alias: str = "") -> str:
         parts = []
         for clause in where:
             if isinstance(clause, dict):
-                alts = [self._where_sql(table, columns, [alt], params) for alt in clause["any"]]
+                alts = [self._where_sql(table, columns, [alt], params, alias) for alt in clause["any"]]
                 parts.append("(" + " OR ".join(alts) + ")")
                 continue
             column, op, value = clause
             self._check_column(columns, table, column)
-            col = self._quote(column)
+            col = (alias + "." if alias else "") + self._quote(column)
             if op == "is_null":
                 parts.append(f"{col} IS NULL")
             elif op == "not_null":
@@ -598,6 +769,89 @@ class SQLConnector(Connector):
         params.extend([limit, offset])
         names, rows = self._query(sql, params)
         return [self._convert(dict(zip(names, r)), table_columns) for r in rows]
+
+    # ---- connector calls v2 in one statement each (contract C8)
+    def _estimate_rows(self, table: str) -> int | None:
+        """The database's own row estimate for a table (None if it has none yet)."""
+        return None
+
+    def estimate(self, table: str) -> dict:
+        self._columns(table)
+        rows = self._estimate_rows(table)
+        if rows is None or rows < self.EXACT_BELOW:
+            return {"rows": self.count(table), "exact": True}
+        return {"rows": int(rows), "exact": False}
+
+    def _linked_sql(self, path, persons, where, params) -> tuple[str, str, dict]:
+        """FROM ... JOIN ... WHERE for linked(): (from_where_sql, person_expression, first table's columns)."""
+        hops = normalise_path(path)
+        cols = []
+        for i, h in enumerate(hops):
+            c = self._columns(h["table"])
+            self._check_column(c, h["table"], h["column"])
+            t = self._columns(h["to_table"])
+            self._check_column(t, h["to_table"], h["to_column"])
+            cols.append(c)
+        sql = f"FROM {self._qualified(hops[0]['table'])} t0"
+        for i in range(1, len(hops)):
+            sql += (f" JOIN {self._qualified(hops[i]['table'])} t{i}"
+                    f" ON t{i - 1}.{self._quote(hops[i - 1]['column'])} = t{i}.{self._quote(hops[i - 1]['to_column'])}")
+        last = len(hops) - 1
+        person = f"t{last}.{self._quote(hops[last]['column'])}"
+        sql += f" WHERE {person} IN (" + ", ".join(["%s"] * len(persons)) + ")"
+        params.extend(persons)
+        if where:
+            sql += " AND " + self._where_sql(hops[0]["table"], cols[0], where, params, "t0")
+        return sql, person, cols[0]
+
+    def linked(self, path, persons, columns="*", where=None, limit=None):
+        validate_where(where)
+        persons = normalise_persons(persons, self.MAX_PERSONS)
+        limit = normalise_limit(limit, 1000, 100000)
+        wanted = parse_columns(columns)
+        if PERSON_KEY in (wanted or []):
+            raise ConnectorError(f"{PERSON_KEY} is added by linked(); don't ask for it.")
+        hops = normalise_path(path)
+        first_cols = self._columns(hops[0]["table"])
+        if PERSON_KEY in first_cols:
+            raise ConnectorError(f"Table {hops[0]['table']!r} has its own {PERSON_KEY} column; linked() can't add one.")
+        for c in wanted or []:
+            self._check_column(first_cols, hops[0]["table"], c)
+        where = simplify_where(where)
+        if where is FALSE or not persons:
+            return []
+        params: list = []
+        body, person, _ = self._linked_sql(hops, persons, where, params)
+        names = list(first_cols) if wanted is None else wanted
+        select = ", ".join(f"t0.{self._quote(c)}" for c in names) + f", {person} AS {self._quote(PERSON_KEY)}"
+        pk = self.primary_key(hops[0]["table"])
+        order = " ORDER BY " + ", ".join(f"t0.{self._quote(c)}" for c in pk) if pk else ""
+        names_out, rows = self._query(f"SELECT {select} {body}{order} LIMIT %s", params + [limit])
+        types = dict(first_cols)
+        out = []
+        by_key = {_k(p): p for p in persons}
+        for r in rows:
+            row = self._convert(dict(zip(names_out, r)), types)
+            row[PERSON_KEY] = by_key.get(_k(row[PERSON_KEY]), row[PERSON_KEY])
+            out.append(row)
+        return out
+
+    def count_linked(self, path, persons, where=None):
+        validate_where(where)
+        persons = normalise_persons(persons, self.MAX_PERSONS)
+        counts = {str(p): 0 for p in persons}
+        where = simplify_where(where)
+        if where is FALSE or not persons:
+            return counts
+        params: list = []
+        body, person, _ = self._linked_sql(path, persons, where, params)
+        _, rows = self._query(f"SELECT {person}, COUNT(*) {body} GROUP BY {person}", params)
+        by_key = {_k(p): str(p) for p in persons}
+        for key, n in rows:
+            k = by_key.get(_k(json_value(key)))
+            if k is not None:
+                counts[k] += int(n)
+        return counts
 
     def close(self) -> None:
         self._pool.close_all()

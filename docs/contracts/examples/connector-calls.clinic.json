@@ -1,0 +1,178 @@
+{
+  "_about": "Contract C8: example calls and real answers from the clinic test database (test-apps/clinic, seeded, with big_table.sql).",
+  "estimate": [
+    {
+      "call": {
+        "table": "patients"
+      },
+      "answer": {
+        "rows": 300,
+        "exact": true
+      }
+    },
+    {
+      "call": {
+        "table": "visit_events"
+      },
+      "answer": {
+        "rows": 1000000,
+        "exact": false
+      }
+    }
+  ],
+  "page": [
+    {
+      "call": {
+        "table": "appointments",
+        "columns": [
+          "id",
+          "patient_id"
+        ],
+        "where": null,
+        "after": null,
+        "limit": 2
+      },
+      "answer": {
+        "rows": [
+          {
+            "id": 1,
+            "patient_id": 130
+          },
+          {
+            "id": 2,
+            "patient_id": 36
+          }
+        ],
+        "next": {
+          "after": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "call": {
+        "table": "appointments",
+        "columns": [
+          "id",
+          "patient_id"
+        ],
+        "where": null,
+        "after": {
+          "after": [
+            2
+          ]
+        },
+        "limit": 2
+      },
+      "answer": {
+        "rows": [
+          {
+            "id": 3,
+            "patient_id": 153
+          },
+          {
+            "id": 4,
+            "patient_id": 110
+          }
+        ],
+        "next": {
+          "after": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "call": {
+        "table": "a_table_without_a_primary_key",
+        "columns": "*",
+        "where": null,
+        "after": null,
+        "limit": 2
+      },
+      "answer": {
+        "rows": [
+          {
+            "note": "a"
+          },
+          {
+            "note": "b"
+          }
+        ],
+        "next": {
+          "offset": 2
+        }
+      }
+    }
+  ],
+  "linked": [
+    {
+      "call": {
+        "path": [
+          {
+            "table": "prescriptions",
+            "column": "appointment_id",
+            "to": "appointments.id"
+          },
+          {
+            "table": "appointments",
+            "column": "patient_id",
+            "to": "patients.id"
+          }
+        ],
+        "persons": [
+          5,
+          6
+        ],
+        "columns": [
+          "id",
+          "medicine"
+        ],
+        "where": null,
+        "limit": 1000
+      },
+      "answer": [
+        {
+          "id": 109,
+          "medicine": "Atorvastatin",
+          "_person": 6
+        },
+        {
+          "id": 129,
+          "medicine": "Paracetamol",
+          "_person": 5
+        }
+      ]
+    }
+  ],
+  "count_linked": [
+    {
+      "call": {
+        "path": [
+          {
+            "table": "prescriptions",
+            "column": "appointment_id",
+            "to": "appointments.id"
+          },
+          {
+            "table": "appointments",
+            "column": "patient_id",
+            "to": "patients.id"
+          }
+        ],
+        "persons": [
+          5,
+          6,
+          999
+        ],
+        "where": null
+      },
+      "answer": {
+        "5": 1,
+        "6": 1,
+        "999": 0
+      }
+    }
+  ]
+}

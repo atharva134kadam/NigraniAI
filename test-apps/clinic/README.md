@@ -12,6 +12,13 @@ docker exec -i clinic-postgres-1 psql -q -U nigrani_admin -d clinic < seed_data.
 docker exec -i clinic-mysql-1 mysql -unigrani_admin -padmin_secret clinic < seed_data.sql
 ```
 
+For the speed checks, add one table of 1 million rows to PostgreSQL. It takes about 15 seconds; contract C8
+uses it:
+
+```bash
+docker exec -i clinic-postgres-1 psql -q -U nigrani_admin -d clinic < big_table.sql
+```
+
 Logins (this computer only; the ports are not reachable from the network):
 
 | Login | Password | Rights |
@@ -24,6 +31,7 @@ Connector tests, from `dashboard/` (`pip install -r requirements.txt` first):
 ```bash
 python -m unittest connectors.test_connectors -v                        # no database needed
 CONNECTOR_TEST_DB=1 python -m unittest connectors.test_connectors -v    # also against these two databases
+CONNECTOR_TEST_DB=1 python -m unittest connectors.test_connector_calls -v   # contract C8 calls (+ big table if loaded)
 ```
 
 `docker compose -p clinic down -v` removes the databases.

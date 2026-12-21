@@ -192,28 +192,19 @@ def all_rows(table: str, select: str = "*", where=None, *, extra=None) -> list[d
 
 
 def page_all(connector, table, select="*", where=None, page_size=1000) -> list[dict]:
-    """Every matching row, 1,000 at a time, sorted by the primary key so that no row is skipped or
-    repeated between pages (without a fixed order the database may return pages in any order)."""
-
-    order = ", ".join(connector.primary_key(table)) or None
-    rows = []
-    offset = 0
-
+    """Every matching row, 1,000 at a time, in primary-key order. Each page starts after the last key seen
+    (connector.page), so no row is skipped or repeated and late pages are as fast as the first."""
+    rows, after = [], None
+    if not hasattr(connector, "page"):            # an object with only the C4 calls (test stand-ins): offsets
+        order = ", ".join(connector.primary_key(table)) or None
+        while True:
+            chunk = connector.select(table=table, columns=select, where=where, order=order, limit=page_size, offset=len(rows))
+            rows.extend(chunk)
+            if len(chunk) < page_size:
+                return rows
     while True:
-        page = connector.select(
-            table=table,
-            columns=select,
-            where=where,
-            order=order,
-            limit=page_size,
-            offset=offset,
-        )
-
-        rows.extend(page)
-
-        if len(page) < page_size:
-            break
-
-        offset += page_size
-
-    return rows
+        pg = connector.page(table, select, where, after, page_size)
+        rows.extend(pg["rows"])
+        after = pg["next"]
+        if after is None:
+            return rows

@@ -91,6 +91,13 @@ class PostgresConnector(SQLConnector):
         )
         return cur.fetchall()
 
+    def _estimate_rows(self, table):
+        # reltuples is -1 until the table was first analysed (PostgreSQL 14+), 0 on older versions.
+        _, rows = self._query(
+            "SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p')", (self.schema_name, table))
+        return int(rows[0][0]) if rows and rows[0][0] is not None and rows[0][0] > 0 else None
+
     def test(self) -> dict:
         """Check connection, server version, and write permissions."""
 
