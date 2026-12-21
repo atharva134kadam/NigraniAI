@@ -21,18 +21,32 @@ Everything still goes to `POST /ingest` with the client's API key. There is no s
 | Sent as | How the log service knows it is database activity | `source` |
 |---|---|---|
 | JSON lines from the client's app, already in this shape | the mapped line has `kind: "db"` | `app` |
-| Raw pgAudit lines (PostgreSQL or Supabase) | `POST /ingest?format=pgaudit` | `pgaudit` |
-| Raw MySQL audit lines | `POST /ingest?format=mysql_audit` | `mysql_audit` |
-| The database's own server log (errors, connections, slow statements) | `?format=postgres_log` or `?format=mysql_log` | `postgres_log`, `mysql_log` |
+| The PostgreSQL server log, with its pgAudit lines | `POST /ingest?format=postgres_log` (or `format=pgaudit`, the same reader) | `pgaudit` for pgAudit records, `postgres_log` for the rest |
+| MySQL / MariaDB audit lines | `POST /ingest?format=mysql_audit` | `mysql_audit` |
+| The MySQL / MariaDB error log and slow query log | `?format=mysql_log` | `mysql_log` |
 | Supabase logs, fetched by the log service's own puller | the puller (no client action) | `supabase_api`, `supabase_auth`, `supabase_postgres` |
 
-- Until the `format` readers ship (with the shipper configs), `?format=` other than `json` is refused with 400.
-- The `format` parsers are built into the log service, so a shipper (Fluent Bit, Vector) only tails a file and
-  posts the lines. Ready-made shipper configs come with this work (`log-service/shippers/`).
-- pgAudit text lines need the PostgreSQL setting `log_line_prefix = '%m [%p] %q%u@%d '`, so the user and
-  database are known. `jsonlog` (PostgreSQL 15 and later) needs nothing extra and is preferred.
-- MySQL audit: the JSON audit log (MySQL Enterprise, Percona) and the MariaDB `server_audit` CSV format, which
-  is also what Amazon RDS for MySQL uses.
+- The `format` readers are built into the log service, so a shipper (Fluent Bit, Vector) only tails a file and
+  posts the lines. Ready-made configs: [`log-service/shippers/`](../../log-service/shippers/README.md).
+- The body is plain text (one line each) or the shipper's JSON records: the line is read from `log` (Fluent
+  Bit) or `message` (Vector); a record that is itself a jsonlog or JSON audit record is read whole. Lines of
+  one entry (a multi-line statement, a slow-log entry) sent one by one in the same request are joined.
+- PostgreSQL text lines need a `log_line_prefix` that starts with the time. `'%m [%p] %q%u@%d '` is
+  recommended, so the user and database are known; Docker's `'%m [%p] '` and Amazon RDS's
+  `'%t:%r:%u@%d:[%p]:'` also work. `jsonlog` (PostgreSQL 15 and later) needs nothing extra.
+- Kept from the PostgreSQL log: pgAudit records, errors (with the failing statement from the `STATEMENT` line
+  after them), statements logged by `log_statement` or `log_min_duration_statement`, and connections. A login
+  that PostgreSQL authorizes and then refuses is one failed login. `DETAIL` lines are never read: they hold values.
+- MySQL audit: the MariaDB `server_audit` CSV (also Amazon RDS for MySQL / MariaDB and Aurora), Percona's JSON
+  and MySQL Enterprise's JSON. Statements and logins are kept; disconnects and per-table events are dropped
+  (the statement line already says it). From the error log: failed logins and errors. From the slow log:
+  every entry, as a slow `db_query`.
+- Times written without a zone (the MySQL audit and slow logs, server time) are read in UTC, or in the zone
+  given with `&tz=+05:30` / `&tz=Asia/Kolkata`. `IST` in a PostgreSQL log is India time.
+- Housekeeping statements (`BEGIN`, `COMMIT`, `SET`, `SHOW`, `USE`…) are dropped.
+- A raw line gets a fixed `id` made from its own text, so a line the shipper sends again is stored once.
+- The reply adds `dropped` (lines read and left out as not activity) and is `202` even when nothing could be
+  stored, so a shipper never resends lines that will never be stored.
 - A pgAudit line that arrives inside a Supabase Postgres log is parsed as pgAudit, with `source` still
   `supabase_postgres`.
 - Lines of the server log that are not about a statement (checkpoints, autovacuum) are dropped, not stored.
@@ -59,7 +73,7 @@ row here is `db`.
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `client_id` | text | filled | From the API key, never from the line. |
-| `id` | text | filled | `ls-` + time-ordered UUIDv7, as in activity logs. |
+| `id` | text | filled | `ls-` + time-ordered UUIDv7, as in activity logs. Lines read from a raw log or fetched from Supabase get a fixed id from the line itself instead (section 1). |
 | `logged_at` | time | **yes** | When the statement ran. Same time formats as the log format. |
 | `ingested_at` | time | filled | When the log service accepted it. |
 | `source` | text | filled | Section 2. |
@@ -117,8 +131,9 @@ alert on it. It is never added to the wizard's sample test lines.
 
 Rejected one by one with a reason; the rest of the batch is accepted (as today). A `kind: "db"` line is
 rejected when a required field is missing, `operation` or `event` is not in the lists above, `row_count` or
-`duration_ms` is negative, or `sql_state` is not 5 characters. A raw line that a `format` parser can't read is
-rejected with `cannot read this <format> line`.
+`duration_ms` is negative, or `sql_state` is not 5 characters. A raw line that a `format` reader can't read is
+rejected with the reason (for example a time it can't read: `set log_timezone = 'UTC'`); a raw line that is
+readable but not activity (a checkpoint, a `SET`) is dropped and counted in `dropped`, not rejected.
 
 ## 7. What changes for the others
 

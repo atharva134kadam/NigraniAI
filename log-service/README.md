@@ -142,7 +142,8 @@ curl -X POST http://localhost:8095/ingest -H "Authorization: Bearer $KEY" -H "Co
 - Every stored line, app or database, has a `source` (`app` here, `test` for `?test=1`, `import` for lines
   copied from Supabase). Rows from before read as `app`.
 - When personal data had to be masked in a line, it gets the tag `pii_pattern_masked` in `risk_indicators`.
-- Raw audit lines (`?format=pgaudit` and the others in C9) are refused with 400 until the shipper configs come.
+- Raw database logs are read too: `?format=postgres_log` (with pgAudit), `mysql_audit`, `mysql_log`. A log
+  shipper tails the database's log file and posts the lines; see [shippers/](shippers/README.md).
 
 ## 5. Test with ShopSmart's real logs
 
@@ -288,6 +289,10 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `DbValidator.java`, `DbLogFormat.java` | the same for database activity (`kind: "db"`, contract C9) |
 | `SqlTemplate.java` | replaces every value in a SQL statement with `?`; the fingerprint |
 | `PgAudit.java` | reads a pgAudit record into a database-activity line (schema changes too) |
+| `ServerLogs.java` | `?format=…`: the request body (text or shipper JSON), times, statements → lines |
+| `PostgresLog.java` | the PostgreSQL server log (text with any common prefix, or jsonlog) |
+| `MySqlLogs.java` | MySQL / MariaDB audit (server_audit, Percona, Enterprise), error log, slow log |
+| `shippers/` | Fluent Bit and Vector configs for database logs and app log files |
 | `SupabaseLogs.java` | the Supabase logs API: the query for each kind of log, rows → lines |
 | `SupabasePuller.java` | one client's Supabase logs every minute: bookmark, overlap, paging, retries |
 | `PiiMasker.java` | finds and masks personal data (port of `dashboard/consent_service/pii_engine.py`) |
@@ -300,8 +305,8 @@ storage). The archiver can write to S3 directly once a server is chosen.
 | `Topics.java` | creates the topic with its 7-day / 1 GB limit |
 | `Check.java` | the `check` dry run |
 
-Tests: `mvn test` (65 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
-Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
+Tests: `mvn test` (84 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+PostgreSQL, MySQL and MariaDB log readers, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
 lines, crashes, half-written files, removal after 400 days, test lines after 1 day).
 
@@ -310,6 +315,7 @@ lines, crashes, half-written files, removal after 400 days, test lines after 1 d
 - **Supabase puller on a real project:** built and tested against a fake of the documented logs API; the
   first run with a real token still has to confirm the field names and time format.
 - **Archive to S3:** the archive is a local folder today (section 7).
-- **Raw database lines:** `?format=pgaudit`, `mysql_audit`, `postgres_log`, `mysql_log` (contract C9) come with the shipper configs; JSON `kind: "db"` lines work now.
-- **Load test** (2,000 lines/s for 10 min), a `/metrics` endpoint, and Fluent Bit / OpenTelemetry examples.
+- **Load test** (2,000 lines/s for 10 min), a `/metrics` endpoint, and an OpenTelemetry Collector example.
+- **Shippers for cloud databases** that keep logs in the cloud's own log store (Amazon CloudWatch, Google
+  Cloud Logging): today the shipper has to read the log file.
 - **Production Kafka:** more than one broker, TLS and authentication, before it holds real clients' logs.

@@ -90,6 +90,15 @@ public final class DbValidator {
             }
         }
 
+        // The tables, when the line names none but its statement does.
+        if (template != null && !in.hasNonNull("db_table")) {
+            java.util.List<String> named = SqlTemplate.tables(template);
+            if (!named.isEmpty()) {
+                in.put("db_table", named.get(0));
+                if (!in.hasNonNull("tables")) in.put("tables", String.join(",", named));
+            }
+        }
+
         String message = in.hasNonNull("message") && !in.get("message").asText().isBlank()
                 ? in.get("message").asText() : messageFor(operation, in, change);
         if (message.length() > LogFormat.MAX_MESSAGE_CHARS) {

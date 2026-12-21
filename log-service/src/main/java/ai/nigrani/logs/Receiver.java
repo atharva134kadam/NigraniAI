@@ -20,7 +20,10 @@ import java.util.concurrent.TimeUnit;
  *       (gzip allowed). 202 {"accepted", "rejected": [{"index", "reason"}]} once Kafka holds every accepted line.
  *       401 bad key · 413 too big · 429 rate limit · 503 Kafka unavailable (retry). Lines with kind "db" are
  *       database activity (contract C9). ?test=1 marks the wizard's sample lines (source "test").
- *       ?format=… (raw pgAudit / MySQL audit / server log lines) is refused until those readers exist.</li>
+ *       ?format=pgaudit|postgres_log|mysql_audit|mysql_log: raw database log lines as a log shipper sends them
+ *       (text lines, or Fluent Bit / Vector JSON records), read by ServerLogs; the reply adds "dropped" (lines
+ *       that are not activity) and is 202 even if nothing was stored. ?tz=+05:30 is the zone for times written
+ *       without one (default UTC).</li>
  *   <li>GET /health — {"ok", "kafka", "topic", "accepted_total", "rejected_total"}.</li>
  * </ul>
  */
@@ -79,19 +82,29 @@ public final class Receiver implements AutoCloseable {
             return;
         }
         String format = ctx.queryParam("format");
-        if (format != null && !format.isBlank() && !format.equals("json")) {
+        boolean raw = format != null && !format.isBlank() && !format.equals("json");
+        if (raw && !ServerLogs.FORMATS.contains(format)) {
             ctx.status(400).json(Map.of("error", "format '" + (format.length() > 40 ? format.substring(0, 40) : format)
-                    + "' is not supported yet; send JSON lines (database activity with kind \"db\")", "accepted", 0, "rejected", java.util.List.of()));
+                    + "' is not known; use json, " + String.join(", ", new java.util.TreeSet<>(ServerLogs.FORMATS)), "accepted", 0, "rejected", java.util.List.of()));
             return;
         }
-        String source = "1".equals(ctx.queryParam("test")) || "true".equals(ctx.queryParam("test")) ? "test" : LogFormat.DEFAULT_SOURCE;
-        IngestService.Outcome o = ingest.ingest(client.get(), ctx.bodyAsBytes(), ctx.header("Content-Encoding"), source);
+        String tz = ctx.queryParam("tz");                       // an unencoded + arrives as a space
+        java.time.ZoneId zone = ServerLogs.zoneOf(tz == null ? null : tz.replace(' ', '+'), java.time.ZoneOffset.UTC);
+        if (zone == null) {
+            ctx.status(400).json(Map.of("error", "tz must be an offset like +05:30 or a zone like Asia/Kolkata", "accepted", 0, "rejected", java.util.List.of()));
+            return;
+        }
+        boolean test = "1".equals(ctx.queryParam("test")) || "true".equals(ctx.queryParam("test"));
+        IngestService.Outcome o = raw
+                ? ingest.ingestRaw(client.get(), ctx.bodyAsBytes(), ctx.header("Content-Encoding"), format, test, zone)
+                : ingest.ingest(client.get(), ctx.bodyAsBytes(), ctx.header("Content-Encoding"), test ? "test" : LogFormat.DEFAULT_SOURCE);
         if (o.status() == 429 || o.status() == 503) ctx.header("Retry-After", o.status() == 429 ? "1" : "5");
         Map<String, Object> body = new LinkedHashMap<>();
         if (o.error() != null) body.put("error", o.error());
         body.put("accepted", o.accepted());
         body.put("rejected", o.rejected().stream().limit(100).map(r -> Map.of("index", r.index(), "reason", r.reason())).toList());
         if (o.rejected().size() > 100) body.put("rejected_total", o.rejected().size());
+        if (raw) body.put("dropped", o.dropped());
         ctx.status(o.status()).json(body);
     }
 

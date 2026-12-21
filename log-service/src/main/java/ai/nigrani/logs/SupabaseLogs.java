@@ -154,10 +154,12 @@ public final class SupabaseLogs {
     static final Set<String> INTERNAL_ROLES = Set.of("supabase_admin", "supabase_auth_admin", "supabase_storage_admin",
             "supabase_replication_admin", "supabase_read_only_user", "supabase_realtime_admin", "supabase_functions_admin",
             "authenticator", "pgbouncer", "supabase_etl_admin", "supabase_privileged_role");
-    private static final Pattern SLOW = Pattern.compile("(?s)^duration: ([0-9.]+) ms\\s+(?:statement|execute [^:]*): (.+)$");
-    private static final Pattern CONNECTED = Pattern.compile("^connection authorized: user=(\\S+)(?: database=(\\S+))?");
+    static final Pattern SLOW = Pattern.compile("(?s)^duration: ([0-9.]+) ms\\s+(?:statement|execute [^:]*): (.+)$");
+    static final Pattern CONNECTED = Pattern.compile("^connection authorized: user=(\\S+)(?: database=(\\S+))?");
     private static final Pattern QUOTED = Pattern.compile("'(?:[^']|'')*'");
     private static final Pattern KEY_VALUES = Pattern.compile("\\)=\\((?:[^()]|\\([^()]*\\))*\\)");
+    /** invalid input syntax for type integer: "abc" quotes the value in double quotes. */
+    private static final Pattern INPUT_VALUE = Pattern.compile("(?i)(invalid input (?:syntax|value) for [^:\"]*):\\s*\"(?:[^\"]|\"\")*\"");
 
     public static Line toLine(Kind k, JsonNode r) {
         Instant at = time(r.get("timestamp"));
@@ -260,9 +262,10 @@ public final class SupabaseLogs {
         return o;
     }
 
-    /** A Postgres message with the values it quotes taken out: 'text' and Key (email)=(…) become ?. */
+    /** A database message with the values it quotes taken out: 'text', Key (email)=(…) and input "…" become ?. */
     static String withoutValues(String message) {
-        return KEY_VALUES.matcher(QUOTED.matcher(message).replaceAll("?")).replaceAll(")=(?)");
+        String m = INPUT_VALUE.matcher(message).replaceAll("$1: ?");
+        return KEY_VALUES.matcher(QUOTED.matcher(m).replaceAll("?")).replaceAll(")=(?)");
     }
 
     static String operationOf(String tag) {

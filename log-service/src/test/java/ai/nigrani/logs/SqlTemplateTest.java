@@ -61,4 +61,16 @@ class SqlTemplateTest {
         assertEquals(a, b);
         assertEquals("fc091ac42582cbe5", SqlTemplate.fingerprint(a), "matches the C9 example");
     }
+
+    @Test
+    void namesTheTablesAStatementTouches() {
+        assertEquals(java.util.List.of("public.bookings", "public.guests"), SqlTemplate.tables("SELECT * FROM public.bookings b JOIN public.guests g ON g.id = b.guest_id"));
+        assertEquals(java.util.List.of("orders"), SqlTemplate.tables("INSERT INTO `orders` (a) VALUES (?) ON DUPLICATE KEY UPDATE a = ?"));
+        assertEquals(java.util.List.of("public.guests"), SqlTemplate.tables("INSERT INTO \"public\".\"guests\" (a) VALUES (?) ON CONFLICT (a) DO UPDATE SET a = ?"));
+        assertEquals(java.util.List.of("shop.sessions"), SqlTemplate.tables("TRUNCATE TABLE shop.sessions"));
+        assertEquals(java.util.List.of("public.guests"), SqlTemplate.tables("SELECT EXTRACT(YEAR FROM created_at) FROM public.guests WHERE a IS DISTINCT FROM b"));
+        assertEquals(java.util.List.of("x"), SqlTemplate.tables("CREATE TABLE IF NOT EXISTS x (id int)"));
+        assertEquals(java.util.List.of(), SqlTemplate.tables("SELECT ?"));
+        assertEquals(java.util.List.of("t"), SqlTemplate.tables("UPDATE t SET a = ? WHERE id IN (SELECT id FROM t FOR UPDATE)"));
+    }
 }
