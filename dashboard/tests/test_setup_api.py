@@ -518,6 +518,57 @@ class ReferenceSetup(unittest.TestCase):
         self.assertEqual((d["log_mapping"]["fields"], d["log_mapping"]["timezone"]), ({"url.path": "route"}, "UTC"))
 
 
+class FintechTemplate(unittest.TestCase):
+    """The fintech template: no reference database, so its hints and rules are checked on a typical schema."""
+
+    def setUp(self):
+        self.tpl = json.loads((TEMPLATES / "fintech" / "template.json").read_text(encoding="utf-8"))
+        cols = lambda *n: [{"name": c, "type": "text"} for c in ("id",) + n]
+        self.schema = {"customers": cols("full_name", "email", "phone", "pan_number", "privacy_notice_version", "consented_at",
+                                         "marketing_opt_in", "deletion_requested_at", "erased_at", "created_at"),
+                       "kyc_documents": cols("customer_id", "doc_type", "masked_number", "created_at"),
+                       "email_verifications": cols("customer_id", "code", "created_at"),
+                       "wallet_transactions": cols("customer_id", "amount", "created_at"),
+                       "loans": cols("customer_id", "principal", "created_at"),
+                       "fraud_alerts": cols("customer_id", "score", "created_at"),
+                       "invoices": cols("customer_id", "gstin", "created_at"),
+                       "saved_cards": cols("customer_id", "token", "created_at"),
+                       "credit_reports": cols("customer_id", "bureau_score", "created_at")}
+        fks = [{"table": t, "column": "customer_id", "ref_table": "customers", "ref_column": "id"} for t in self.schema if t != "customers"]
+        self.discovered = sa.describe_schema(self.schema, fks)
+
+    def hint(self, table):
+        import re
+        h = next((h for h in self.tpl["table_hints"] if re.search(h["pattern"], table, re.I)), None)
+        return h and (h["on_erasure"], h.get("hold"))
+
+    def test_tables_get_the_right_holds(self):
+        expect = {"kyc_documents": ("keep", "K1"), "ckyc_records": ("keep", "K1"), "pan_verifications": ("keep", "K1"),
+                  "wallet_transactions": ("keep", "P1"), "upi_transfers": ("keep", "P1"), "loan_repayments": ("keep", "P1"),
+                  "emis": ("keep", "P1"), "aml_alerts": ("keep", "P1"), "invoices": ("keep", "L1"),
+                  "saved_cards": ("delete", None), "beneficiaries": ("delete", None), "credit_reports": ("report", None),
+                  "sessions": ("delete", None), "email_verifications": None}
+        self.assertEqual({t: self.hint(t) for t in expect}, expect)
+
+    def test_rule_sets_meet_the_baseline(self):
+        em = {"principal": {"table": "customers", "id": "id", "name": "full_name", "email": "email", "phone": "phone", "created_at": "created_at"},
+              "linked": [{"table": t, "via": "customer_id", "label": t, "on_erasure": self.hint(t)[0], **({"hold": self.hint(t)[1]} if self.hint(t)[1] else {})}
+                         for t in ("kyc_documents", "wallet_transactions", "loans", "fraud_alerts", "invoices")],
+              "erasure": {"notice_version": "privacy_notice_version", "consented_at": "consented_at", "marketing_opt_in": "marketing_opt_in",
+                          "deletion_requested_at": "deletion_requested_at", "erased_at": "erased_at", "anonymised_name": "Erased customer"}}
+        draft = sa.normalise_draft({"step": 8, "client": {"name": "PayCo", "template": "fintech", "singular": "Customer", "plural": "Customers",
+                                                         "db_kind": "postgres"}, "entity_map": em, "policy": {"purposes": []},
+                                    "retention": {"rules": []}, "log_mapping": {"source": "log_service"}})
+        self.assertEqual(sa.check_draft(draft, [self.tpl], self.discovered), [])
+        sets = sa.build_rule_sets(draft, self.tpl, self.discovered, CORE)
+        self.assertEqual(sa.baseline_problems(sets, sets), [])
+        held = {r["table"]: r["id"].rstrip("bcdefgh") for r in sets["retention"]["rules"] if r.get("table") and r["type"] == "legal_minimum"}
+        self.assertEqual(held, {"kyc_documents": "K1", "wallet_transactions": "P1", "loans": "P1", "fraud_alerts": "P1", "invoices": "L1", "activity_logs": "L3"})
+        weaker = copy.deepcopy(draft)
+        weaker["retention"] = {"rules": [dict(r, keep={"n": 2, "unit": "years"}) if r["id"] == "K1" else r for r in self.tpl["retention"]]}
+        self.assertTrue(any("K1" in i for i in sa.baseline_problems(sa.build_rule_sets(weaker, self.tpl, self.discovered, CORE), sets)))
+
+
 class HospitalityReference(unittest.TestCase):
     """The hospitality template's reference setup (the hotel demo database, entity map version 2)."""
 

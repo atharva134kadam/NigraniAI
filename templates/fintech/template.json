@@ -1,0 +1,229 @@
+{
+  "config_version": 1,
+  "id": "fintech",
+  "name": "Fintech",
+  "description": "Payments, wallet or lending app: customer accounts, KYC, transactions, loans and fraud checks. Financial and ID data is sensitive: keep access narrow.",
+  "principal_label": {
+    "singular": "Customer",
+    "plural": "Customers"
+  },
+  "purposes": [
+    {
+      "id": "account",
+      "name": "Account",
+      "description": "Sign-in, profile and support",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact"
+      ]
+    },
+    {
+      "id": "kyc",
+      "name": "KYC",
+      "description": "Checking who the customer is, as the RBI KYC Directions and the money-laundering law require",
+      "legal_basis": "legitimate_use",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "government ID",
+        "contact"
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Payments and transfers",
+      "description": "Sending, receiving and refunding money; wallet balance and statements",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "financial",
+        "transaction"
+      ]
+    },
+    {
+      "id": "lending",
+      "name": "Loans",
+      "description": "Loan applications, credit checks, disbursement and repayments",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "financial",
+        "identity",
+        "credit history"
+      ]
+    },
+    {
+      "id": "fraud",
+      "name": "Fraud and money-laundering checks",
+      "description": "Watching transactions for fraud and reporting suspicious ones, as the law requires",
+      "legal_basis": "legitimate_use",
+      "consent_type": "notice",
+      "data_categories": [
+        "financial",
+        "transaction",
+        "device"
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers and rewards",
+      "description": "Cashback, referral and product offers, only with an opt-in",
+      "legal_basis": "consent",
+      "consent_type": "opt_in",
+      "data_categories": [
+        "contact"
+      ]
+    }
+  ],
+  "table_hints": [
+    {
+      "pattern": "kyc|(^|_)id_documents?$|(identity|pan|aadhaa?r)_verifications?$|identity_checks?$",
+      "purpose": "kyc",
+      "on_erasure": "keep",
+      "hold": "K1",
+      "label": "KYC records"
+    },
+    {
+      "pattern": "transactions?$|transfers?$|payments?$|refunds?$|ledger|wallet_entries$|settlements?$",
+      "purpose": "payments",
+      "on_erasure": "keep",
+      "hold": "P1",
+      "label": "Transactions",
+      "activity": true
+    },
+    {
+      "pattern": "loans?$|loan_applications?$|repayments?$|emis?$|disbursements?$|mandates?$",
+      "purpose": "lending",
+      "on_erasure": "keep",
+      "hold": "P1",
+      "label": "Loans",
+      "activity": true
+    },
+    {
+      "pattern": "credit_reports?$|bureau|credit_scores?$",
+      "purpose": "lending",
+      "on_erasure": "report",
+      "label": "Credit reports"
+    },
+    {
+      "pattern": "fraud|aml_|suspicious|(^|_)str_reports?$|sanctions_checks?$",
+      "purpose": "fraud",
+      "on_erasure": "keep",
+      "hold": "P1",
+      "label": "Fraud and AML alerts"
+    },
+    {
+      "pattern": "invoices?$|fees?$|bills?$",
+      "purpose": "payments",
+      "on_erasure": "keep",
+      "hold": "L1",
+      "label": "Invoices"
+    },
+    {
+      "pattern": "bank_accounts?$|beneficiar(y|ies)$|payees?$|saved_cards?$|card_tokens?$|upi_handles?$",
+      "purpose": "payments",
+      "on_erasure": "delete",
+      "label": "Saved bank accounts and payees"
+    },
+    {
+      "pattern": "newsletter|referrals?$|rewards?$|cashbacks?$",
+      "purpose": "offers",
+      "on_erasure": "delete",
+      "label": "Offers and rewards"
+    },
+    {
+      "pattern": "logins?$|sessions?$|refresh_tokens?$|otps?$",
+      "purpose": "account",
+      "on_erasure": "delete",
+      "label": "Sign-ins"
+    }
+  ],
+  "retention": [
+    {
+      "id": "E1",
+      "name": "Erase data after an erasure request",
+      "type": "erasure",
+      "keep": {
+        "n": 30,
+        "unit": "days"
+      },
+      "legal": true,
+      "ref": "DPDP Act s.12(3)",
+      "basis": "Erase once asked, except records a law requires keeping (KYC, transaction and tax records below).",
+      "needs_legal_review": false
+    },
+    {
+      "id": "K1",
+      "name": "KYC and identity records",
+      "type": "legal_minimum",
+      "table_pattern": "kyc|(^|_)id_documents?$|(identity|pan|aadhaa?r)_verifications?$|identity_checks?$",
+      "keep": {
+        "n": 5,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "Prevention of Money-laundering Act 2002, s.12; RBI Master Direction - Know Your Customer 2016, s.46",
+      "basis": "Identity records are kept for at least 5 years after the account is closed or the business relationship ends, whichever is later. This rule only stops early deletion: closed accounts still need their own end date. Store Aadhaar numbers masked or as a reference, never biometrics.",
+      "needs_legal_review": true
+    },
+    {
+      "id": "P1",
+      "name": "Transaction, loan and alert records",
+      "type": "legal_minimum",
+      "table_pattern": "transactions?$|transfers?$|payments?$|refunds?$|ledger|wallet_entries$|settlements?$|loans?$|loan_applications?$|repayments?$|emis?$|disbursements?$|mandates?$|fraud|aml_|suspicious|(^|_)str_reports?$|sanctions_checks?$",
+      "keep": {
+        "n": 5,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "Prevention of Money-laundering Act 2002, s.12; PML (Maintenance of Records) Rules 2005, Rule 3",
+      "basis": "Records of every transaction, enough to rebuild it, are kept for at least 5 years from the date of the transaction. Loan and lending records may need longer under RBI directions or while a case is open: confirm with a lawyer.",
+      "needs_legal_review": true
+    },
+    {
+      "id": "L1",
+      "name": "Invoices",
+      "type": "legal_minimum",
+      "table_pattern": "invoices?$|fees?$|bills?$",
+      "keep": {
+        "n": 72,
+        "unit": "months"
+      },
+      "legal": true,
+      "ref": "CGST Act 2017, s.36",
+      "basis": "Accounts are kept for 72 months from the due date of the annual return for the year.",
+      "needs_legal_review": true
+    },
+    {
+      "id": "L3",
+      "name": "Logs of processing",
+      "type": "legal_minimum",
+      "table_pattern": "^activity_logs$",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "DPDP Rules 2025, Rule 8(3)",
+      "basis": "Personal data, traffic data and logs of processing are kept for at least one year.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "A1",
+      "name": "Expired sign-in sessions and one-time codes",
+      "type": "age",
+      "table_pattern": "logins?$|sessions?$|refresh_tokens?$|otps?$",
+      "keep": {
+        "n": 1,
+        "unit": "days"
+      },
+      "action": "delete",
+      "legal": false,
+      "basis": "A session or one-time code has no use once it expires.",
+      "needs_legal_review": false
+    }
+  ],
+  "extra_detectors": []
+}
