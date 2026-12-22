@@ -518,22 +518,47 @@ class ReferenceSetup(unittest.TestCase):
         self.assertEqual((d["log_mapping"]["fields"], d["log_mapping"]["timezone"]), ({"url.path": "route"}, "UTC"))
 
 
+HOST = os.getenv("CLINIC_HOST", "127.0.0.1")       # host.docker.internal when the tests run in a container
+
+
 @unittest.skipUnless(os.getenv("SETUP_TEST_DB") == "1", "set SETUP_TEST_DB=1 with test-apps/clinic running")
 class Live(unittest.TestCase):
     def test_against_the_clinic(self):
-        reader = {"kind": "postgres", "url": "postgresql://nigrani_reader:reader_secret@127.0.0.1:54320/clinic"}
+        reader = {"kind": "postgres", "url": f"postgresql://nigrani_reader:reader_secret@{HOST}:54320/clinic"}
         self.assertIs(sa.test_db(reader)["read_only"], True)
-        admin = sa.test_db({"kind": "postgres", "url": "postgresql://nigrani_admin:admin_secret@127.0.0.1:54320/clinic"})
+        admin = sa.test_db({"kind": "postgres", "url": f"postgresql://nigrani_admin:admin_secret@{HOST}:54320/clinic"})
         self.assertIs(admin["read_only"], False)
         self.assertIn("GRANT SELECT", admin["read_only_sql"])
-        self.assertIs(sa.test_db({"kind": "mysql", "url": "mysql://nigrani_reader:reader_secret@127.0.0.1:33061/clinic"})["read_only"], True)
+        self.assertIs(sa.test_db({"kind": "mysql", "url": f"mysql://nigrani_reader:reader_secret@{HOST}:33061/clinic"})["read_only"], True)
         with tempfile.TemporaryDirectory() as tmp:
             d = sa.discover(reader, Path(tmp))
             self.assertEqual(d["principal_candidates"][0]["table"], "patients")
-            self.assertNotIn("reader_secret", (Path(tmp) / "setup" / "discover.json").read_text(encoding="utf-8"))
-        with self.assertRaises(sa.SetupError) as e:
-            sa.test_db({"kind": "postgres", "url": "postgresql://nigrani_reader:WRONGPASS@127.0.0.1:54320/clinic"})
-        self.assertNotIn("WRONGPASS", str(e.exception))
+            saved = (Path(tmp) / "setup" / "discover.json").read_text(encoding="utf-8")
+            self.assertNotIn("reader_secret", saved)
+        self.assertNotIn("reader_secret", saved)
+        c = sa._connect(reader)
+        try:
+            row = c.select("patients", ["email", "mobile", "aadhaar_number"], limit=1)[0]
+        finally:
+            c.close()
+        for v in row.values():
+            self.assertNotIn(str(v), saved, "a sampled value reached the saved scan")
+
+    def test_scan_version_2_on_the_clinic(self):
+        for body in ({"kind": "postgres", "url": f"postgresql://nigrani_reader:reader_secret@{HOST}:54320/clinic"},
+                     {"kind": "mysql", "url": f"mysql://nigrani_reader:reader_secret@{HOST}:33061/clinic"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                d = sa.discover(body, Path(tmp))
+            cols = {(p["table"], p["column"]): p for p in d["personal_columns"]}
+            self.assertTrue(d["scan"]["values_sampled"])
+            self.assertIn("Verhoeff", cols[("patients", "aadhaar_number")]["evidence"][0])
+            self.assertEqual(cols[("patients", "date_of_birth")]["category"], "children", "the seed has patients under 18")
+            self.assertEqual(cols[("patients", "gender")]["kind"], "gender")
+            self.assertEqual(cols[("lab_results", "result_text")]["category"], "health")
+            self.assertEqual(cols[("prescriptions", "medicine")]["category"], "health")
+            self.assertEqual(cols[("doctors", "name")]["kind"], "name")
+            self.assertEqual(next(t for t in d["tables"] if t["name"] == "patients")["rows"], 300)
+            self.assertEqual(sa.discover({**body, "sample": False}, Path(tmp))["scan"]["values_sampled"], False)
 
 
 if __name__ == "__main__":

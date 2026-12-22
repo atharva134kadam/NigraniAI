@@ -7,7 +7,8 @@ they arrive with test-db and discover only, and activation prints the .env lines
     GET  /api/setup/state       the saved draft: {step, client, entity_map, policy, retention, log_mapping, done}
     POST /api/setup/test-db     {kind, url | supabase_url + service_key} -> the connector's test() result
                                 (Supabase with a postgresql:// login also reports tables whose rows it can't see)
-    POST /api/setup/discover    same body -> {tables, personal_columns, foreign_keys, principal_candidates}
+    POST /api/setup/discover    same body -> the scan (db_scan.py): {tables, personal_columns, not_personal,
+                                foreign_keys, principal_candidates, scan}; "sample": false judges by names only
     GET  /api/setup/templates   the industry templates
     PUT  /api/setup/draft       {step?, client, entity_map, policy, retention, log_mapping} -> {saved, baseline}
     POST /api/setup/activate    writes clients/<id>/ (client, entity map, log mapping, starting rule sets)
@@ -27,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import client_config
+import db_scan
 import dpdp_baseline
 import pii_engine
 
@@ -36,10 +38,6 @@ if str(DASHBOARD) not in sys.path:
 
 SECRET_KEYS = re.compile(r"(url|key|password|secret|token|db_fields)", re.I)
 NAME = client_config.NAME
-KIND_LABEL = {  # pii_engine kinds -> the words the wizard shows
-    "person_name": "name", "birth_date": "birth_date", "aadhaar": "government_id", "pan": "government_id",
-    "passport": "government_id", "voter_id": "government_id", "city_state": "address", "free_text": "free_text",
-}
 
 
 class SetupError(ValueError):
@@ -140,9 +138,11 @@ def discover(body, data_dir: Path, templates_root: Path | None = None):
     try:
         schema = c.schema()
         fks = c.foreign_keys()
+        samples, est, errors = db_scan.read_samples(c, schema) if (body or {}).get("sample", True) is not False else ({}, {}, {})
+        out = describe_schema(schema, fks, samples, est, errors)
+        del samples                                       # the sampled values go no further than the scan
     finally:
         c.close()
-    out = describe_schema(schema, fks)
     tid = str((body or {}).get("template") or "")
     if templates_root and client_config.CLIENT_ID.match(tid) and (templates_root / tid / "template.json").is_file():
         ref = load_reference(templates_root / tid)
@@ -174,46 +174,11 @@ def infer_links(schema: dict, fks: list) -> list:
     return out
 
 
-def describe_schema(schema: dict, fks: list) -> dict:
-    """Tables, personal columns (by column name, pii_engine's hints), links (declared foreign keys plus
-    links inferred from column names) and the likely data-principal tables: the personal tables that most
-    other tables point at."""
-    fks = list(fks) + infer_links(schema, fks)
-    personal, tables = [], []
-    consent_rx = re.compile(r"consent|opt_?in|notice_version|terms", re.I)
-    erasure_rx = re.compile(r"deletion_requested|erase|deleted_at|anonymi", re.I)
-    for t in sorted(schema):
-        cols = [{"name": c["name"], "type": c.get("type") or ""} for c in schema[t]]
-        found = []
-        for col in cols:
-            kind = pii_engine.name_kind(col["name"])
-            if kind and kind not in ("person_link", "token", "password_hash", "payment_ref"):
-                found.append({"table": t, "column": col["name"], "kind": KIND_LABEL.get(kind, kind), "confidence": 90})
-            elif consent_rx.search(col["name"]):
-                found.append({"table": t, "column": col["name"], "kind": "consent", "confidence": 80})
-            elif erasure_rx.search(col["name"]):
-                found.append({"table": t, "column": col["name"], "kind": "erasure", "confidence": 80})
-        personal += found
-        tables.append({"name": t, "columns": cols})
-    personal_tables = {p["table"] for p in personal if p["kind"] not in ("consent", "erasure")}
-    links = {}
-    for fk in fks:
-        links.setdefault(fk["ref_table"], set()).add(fk["table"])
-    for t in tables:
-        t["personal"] = t["name"] in personal_tables
-    for fk in fks:                      # a table pointing at a personal table holds data about that person too
-        if fk["ref_table"] in personal_tables:
-            next(x for x in tables if x["name"] == fk["table"])["personal"] = True
-    cands = []
-    for t in personal_tables:
-        n_links = len(links.get(t, set()))
-        kinds = sorted({p["kind"] for p in personal if p["table"] == t and p["kind"] not in ("consent", "erasure")})
-        score = n_links * 3 + len(kinds)
-        cands.append((score, t, f"Has personal columns ({', '.join(kinds)}) and is referenced by "
-                                f"{n_links} other table{'s' if n_links != 1 else ''}"))
-    cands.sort(key=lambda x: (-x[0], x[1]))
-    return {"tables": tables, "personal_columns": personal, "foreign_keys": fks,
-            "principal_candidates": [{"table": t, "reason": why} for _, t, why in cands[:5]]}
+def describe_schema(schema: dict, fks: list, samples: dict | None = None, estimates: dict | None = None,
+                    errors: dict | None = None) -> dict:
+    """The scan (db_scan.py) over the declared foreign keys plus the links inferred from column names.
+    Without samples it judges by column names only."""
+    return db_scan.scan(schema, list(fks) + infer_links(schema, fks), samples, estimates, errors)
 
 
 # ---------------------------------------------------------------- a template's reference setup

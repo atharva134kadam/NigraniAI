@@ -59,11 +59,19 @@ KINDS = {
     "geo": ("Location coordinates", "address", "critical"),
     "free_text": ("Free text", "customer content", "high"),
     "person_link": ("Link to a person", "linked to a person", "medium"),
+    "age": ("Age", "identity", "high"),
+    "gender": ("Gender", "identity", "high"),
+    "health": ("Health data", "health", "critical"),
+    "guardian": ("Parent or guardian details", "children's data", "critical"),
 }
 # v1 (name-based) kinds from server.py → v2 kinds
 V1_TO_V2 = {"contact": None, "credentials": "token", "financial / ID": None, "address": "address", "name": "person_name",
             "birth / age": "birth_date", "network": "ip", "free text": "free_text", "person link": "person_link"}
 NAME_HINTS = [  # (kind, column-name pattern on whole words)
+    ("guardian", r"(^|_)(guardian|parent)(_(name|full_name|phone|mobile|email|contact|relation))?$"),
+    ("health", r"(^|_)(diagnos[ie]s|medical_(history|conditions?|notes)|allerg(y|ies)|symptoms?|medications?|medicines?|prescriptions?"
+               r"|blood_(group|type)|diseases?|treatments?|dosage|chronic_conditions?|health_(notes|conditions?|issues?))$"),
+    ("age", r"(^|_)age(_years)?$"), ("gender", r"(^|_)(gender|sex)$"),
     ("email", r"(^|_)e_?mail($|_)"), ("phone", r"(^|_)(phone|mobile|whatsapp|contact_no|msisdn)($|_)"),
     ("card", r"(^|_)(card(_number|_no)?|cc_?num|pan_card)($|_)"), ("aadhaar", r"(^|_)aadhaa?r"), ("pan", r"(^|_)pan(_number|_no)?$"),
     ("gstin", r"(^|_)gstin?($|_)"), ("passport", r"passport"), ("voter_id", r"(^|_)(epic|voter_?id)($|_)"),
@@ -71,10 +79,11 @@ NAME_HINTS = [  # (kind, column-name pattern on whole words)
     ("payment_ref", r"(^|_)(payment_(reference|id)|provider_(order|payment)_id|refund_id|transaction_id|utr)($|_)"),
     ("password_hash", r"(^|_)(password|passwd|pwd)(_hash)?($|_)"), ("token", r"(^|_)(token|secret|api_?key|otp|refresh_token|access_token)(_hash)?($|_)|_hash$"),
     ("ip", r"(^|_)(ip|ip_address|client_ip|remote_addr)$"), ("birth_date", r"(^|_)(dob|date_of_birth|birth_?date|birthday)$"),
-    ("person_name", r"^((ship|shipping|billing|customer|reviewer|contact|recipient)_)?(name|full_name|first_name|last_name)$"),
+    ("person_name", r"^((ship|shipping|billing|customer|reviewer|contact|recipient|guest|patient|staff|doctor|student|employee|member|owner"
+                    r"|nominee|holder|account_holder|user|display|emergency_contact)_)?(name|full_name|first_name|middle_name|last_name|surname)$"),
     ("address", r"(^|_)(line1|line2|address(_line\d)?|street|default_address)($|_)"), ("pincode", r"(^|_)(pin_?code|zip|postal_code)($|_)"),
     ("city_state", r"^((ship|shipping|billing)_)?(city|state|district)$"), ("geo", r"(^|_)(lat|lng|latitude|longitude)$"),
-    ("free_text", r"(^|_)(message|comment|comments|note|notes|reason|review_text|body|description)$"),
+    ("free_text", r"(^|_)(message|comment|comments|note|notes|reason|review_text|body|description|remarks?|feedback|special_requests?|instructions)$"),
     ("person_link", r"(^|_)(user|customer|profile|member|buyer|recipient)_?id$"),
 ]
 NAME_RX = [(k, re.compile(rx, re.I)) for k, rx in NAME_HINTS]
@@ -247,6 +256,20 @@ def classify_value(v, sql_type=""):
     if len(s) >= 20 and len(s.split()) >= 4:
         out.add("sentence")
     return out
+
+
+GENDERS = {"m", "f", "o", "u", "x", "male", "female", "other", "man", "woman", "transgender", "non-binary", "nonbinary",
+           "prefer not to say", "unknown", "unspecified"}
+
+
+def _is_age(v):
+    if isinstance(v, bool):
+        return False
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return False
+    return f.is_integer() and 0 <= f <= 120
 
 
 def _as_date(v, sql_type):
@@ -586,6 +609,25 @@ def score_column(table, column, sql_type, values, fk=None, person_table=False, v
             else:
                 kind, conf = "person_name", 20
                 ev.append("called 'name', but the values aren't people's names (e.g. product names)")
+        elif nk in ("age", "gender"):
+            if nk == "age":
+                good = sum(1 for v in nonnull if _is_age(v))
+                what = "ages (whole numbers 0-120)"
+            else:
+                good = sum(1 for v in nonnull if str(v).strip().lower() in GENDERS)
+                what = "gender values"
+            if n and good / n >= 0.8:
+                kind, conf = nk, (86 if person_table else 45)
+                ev.append(f"{round(100 * good / n)}% of {n} sampled values are {what}" + ("" if person_table else ", but the table isn't about people"))
+            elif not n:
+                kind, conf = nk, (66 if person_table else 40)
+                ev.append(f"named like {KINDS[nk][0].lower()}" + (" in a table about people" if person_table else "") + "; no values yet to check")
+            else:
+                kind, conf = nk, 30
+                ev.append(f"named like {KINDS[nk][0].lower()}, but only {good} of {n} sampled values are {what}")
+        elif nk in ("health", "guardian"):
+            kind, conf = nk, (84 if person_table else 35)
+            ev.append(f"named like {KINDS[nk][0].lower()}" + (" about a person" if person_table else ", in a table not linked to any person"))
         elif nk in ("city_state",):
             kind, conf = nk, (78 if person_table else 40)
             ev.append("city / state of a person's address" if person_table else "a place, not linked to a person")
@@ -598,7 +640,7 @@ def score_column(table, column, sql_type, values, fk=None, person_table=False, v
         if persons and kind is None and persons / len(ner_counts) >= 0.3:
             kind, conf = "person_name", round(min(92, 65 + 40 * persons / len(ner_counts)))
             ev.append(f"the language model found people's names in {persons} of {len(ner_counts)} sampled values")
-    if kind and distinct == 1 and n >= 5 and kind not in ("person_link",):
+    if kind and distinct == 1 and n >= 5 and kind not in ("person_link", "gender", "health", "guardian"):
         conf = min(conf, 45)
         ev.append("every sampled value is the same (a placeholder?)")
     if v1 and kind is None and n >= 3:
