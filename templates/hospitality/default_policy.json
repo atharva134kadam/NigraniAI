@@ -1,0 +1,204 @@
+{
+  "name": "Hotel consent & purpose policy",
+  "source": "Hospitality template: the reference setup (hotel demo database)",
+  "purposes": [
+    {
+      "id": "account",
+      "name": "Account",
+      "description": "Sign-in, profile and reviews",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "consent_field": "",
+      "data_categories": [
+        "identity",
+        "contact",
+        "customer content"
+      ]
+    },
+    {
+      "id": "booking",
+      "name": "Bookings and stays",
+      "description": "Reservations, check-in and check-out, special requests",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "consent_field": "",
+      "data_categories": [
+        "identity",
+        "contact",
+        "transaction",
+        "customer content"
+      ]
+    },
+    {
+      "id": "guest_register",
+      "name": "Guest register",
+      "description": "Details and ID documents of everyone staying, as the law requires hotels to record",
+      "legal_basis": "legitimate_use",
+      "consent_type": "notice",
+      "consent_field": "",
+      "data_categories": [
+        "identity",
+        "contact",
+        "government ID"
+      ]
+    },
+    {
+      "id": "payment",
+      "name": "Payments",
+      "description": "Taking and refunding payments, tax invoices",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "consent_field": "",
+      "data_categories": [
+        "financial",
+        "transaction"
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers and news",
+      "description": "Offers, newsletters and loyalty messages, only with an opt-in",
+      "legal_basis": "consent",
+      "consent_type": "opt_in",
+      "consent_field": "",
+      "data_categories": [
+        "contact"
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "id": "bookings",
+      "name": "Bookings",
+      "table": "bookings",
+      "principal_column": "user_id",
+      "time_column": "created_at",
+      "type_column": "",
+      "purpose": "booking",
+      "type_map": {},
+      "principal_via": null
+    },
+    {
+      "id": "payments",
+      "name": "Payments",
+      "table": "payments",
+      "principal_column": "user_id",
+      "time_column": "created_at",
+      "type_column": "",
+      "purpose": "payment",
+      "type_map": {},
+      "principal_via": null
+    },
+    {
+      "id": "reviews",
+      "name": "Reviews",
+      "table": "reviews",
+      "principal_column": "user_id",
+      "time_column": "created_at",
+      "type_column": "",
+      "purpose": "account",
+      "type_map": {},
+      "principal_via": null
+    }
+  ],
+  "principal": {
+    "table": "profiles",
+    "id_column": "id"
+  },
+  "field_map": {},
+  "notices": [],
+  "inventory": {
+    "profiles": [
+      "id",
+      "full_name",
+      "email",
+      "phone",
+      "avatar_url",
+      "role",
+      "created_at",
+      "updated_at"
+    ]
+  },
+  "rules": [
+    {
+      "id": "R1",
+      "type": "notice_required",
+      "name": "Processing without an accepted privacy notice",
+      "enabled": true,
+      "severity": "high",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.5, s.6",
+      "params": {}
+    },
+    {
+      "id": "R2",
+      "type": "before_consent",
+      "name": "Processing before consent was given",
+      "enabled": true,
+      "severity": "high",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.6(1)",
+      "params": {
+        "grace_seconds": 60
+      }
+    },
+    {
+      "id": "R3",
+      "type": "opt_in_required",
+      "name": "Opt-in purpose without consent",
+      "enabled": true,
+      "severity": "critical",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.6(1), s.6(6)",
+      "params": {}
+    },
+    {
+      "id": "R4",
+      "type": "undeclared_purpose",
+      "name": "Processing for an undeclared purpose",
+      "enabled": true,
+      "severity": "high",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.5(1), s.6(1)",
+      "params": {}
+    },
+    {
+      "id": "R5",
+      "type": "notice_outdated",
+      "name": "Consent given to an outdated notice",
+      "enabled": true,
+      "severity": "medium",
+      "dpdp_ref": "DPDP Rules 2025 \u00b7 Rule 3",
+      "params": {}
+    },
+    {
+      "id": "R6",
+      "type": "after_erasure",
+      "name": "Processing after an erasure request",
+      "enabled": true,
+      "severity": "critical",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.8(7), s.12(3)",
+      "params": {
+        "grace_seconds": 120
+      }
+    },
+    {
+      "id": "R7",
+      "type": "unknown_principal",
+      "name": "Processing not linked to a known data principal",
+      "enabled": true,
+      "severity": "medium",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.8(1)",
+      "params": {}
+    },
+    {
+      "id": "R8",
+      "type": "inventory_drift",
+      "name": "Consent records differ from the declared inventory",
+      "enabled": true,
+      "severity": "medium",
+      "dpdp_ref": "DPDP Act 2023 \u00b7 s.5, s.8(1)",
+      "params": {
+        "tables": [
+          "profiles"
+        ]
+      }
+    }
+  ]
+}

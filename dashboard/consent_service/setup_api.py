@@ -203,6 +203,11 @@ def load_reference(tdir: Path) -> dict | None:
 def reference_needs(ref: dict) -> set:
     """Every (table, column) the reference setup reads in the client's database."""
     em, pol, ret = ref["entity_map"], ref["docs"]["policy"], ref["docs"]["retention"]
+    if is_v2(em):                                        # several kinds of people and link paths (the hotel)
+        view = client_config._entity_map(client_config._Data("entity-map.json", copy.deepcopy(em)), "")
+        need = set(entity_refs(view, ref["consent"]))
+        p = {"table": view["people"][0]["table"]}
+        return _policy_needs(need, p, pol, ret)
     p = em["principal"]
     need = {(p["table"], p.get(k)) for k in ("id", "name", "email", "phone", "created_at")}
     if p.get("auth_link"):
@@ -212,6 +217,11 @@ def reference_needs(ref: dict) -> set:
     for x in list(em.get("linked") or []) + [em.get("sessions")] + list(em.get("activity_signals") or []):
         if x:
             need |= {(x["table"], x.get(k)) for k in ("via", "via_auth", "time", "revoked", "expires_at", "created_at")}
+    return _policy_needs(need, p, pol, ret)
+
+
+def _policy_needs(need: set, p: dict, pol: dict, ret: dict) -> set:
+    """What the reference's policy and retention schedule read, added to the entity map's needs."""
     need |= {(pol["principal"]["table"], pol["principal"]["id_column"])} | {(p["table"], v) for v in (pol.get("field_map") or {}).values()}
     for a in pol.get("activities") or []:
         need |= {(a["table"], a.get(k)) for k in ("principal_column", "time_column", "type_column")}

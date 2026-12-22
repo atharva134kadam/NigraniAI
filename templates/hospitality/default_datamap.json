@@ -1,0 +1,33 @@
+{
+  "_about": "Starting declarations for the data map: which purposes each service and table serves, and the processors register. Edited by the client's admins in Data map \u2192 Declarations; detected processors are merged in on every scan.",
+  "services": {},
+  "processors": [],
+  "ignore_tables": [],
+  "tables": {
+    "bookings": {
+      "purposes": [
+        "booking"
+      ]
+    },
+    "payments": {
+      "purposes": [
+        "payment"
+      ]
+    },
+    "reviews": {
+      "purposes": [
+        "account"
+      ]
+    },
+    "booking_guests": {
+      "purposes": [
+        "guest_register"
+      ]
+    },
+    "profiles": {
+      "purposes": [
+        "account"
+      ]
+    }
+  }
+}
