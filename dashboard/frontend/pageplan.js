@@ -70,7 +70,7 @@ const PagePlan = (() => {
     [...sec.classList].filter((c) => c.startsWith("pp-off-")).forEach((c) => sec.classList.remove(c));
     const p = page(view);
     if (!p || p.state === "full") return true;
-    const item = (m) => `<li><span>${esc(m.text)}</span><small>Added in ${esc(stepText(m.fix_step))}${fixButton(m.fix_step)}</small></li>`;
+    const item = (m) => `<li><span>${esc(m.text)}</span><small>${m.part === "schema_change" ? "Check it in Edit setup's Scan review step" : `Added in ${esc(stepText(m.fix_step))}`}${fixButton(m.fix_step)}</small></li>`;
     if (p.state === "unavailable") {
       sec.classList.add("pp-unavail");
       sec.insertAdjacentHTML("afterbegin", `<section class="panel pp-box pp-card" role="status">

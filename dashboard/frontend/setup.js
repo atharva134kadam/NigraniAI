@@ -228,13 +228,47 @@ const Setup = (() => {
     // On a narrow screen the progress row scrolls: keep the current step in view.
     const cur = el.querySelector(".setup-progress .active"), row = cur?.parentElement;
     if (cur && row.scrollWidth > row.clientWidth) row.scrollLeft = cur.offsetLeft - row.clientWidth / 2 + cur.offsetWidth / 2;
-    if (noScan() && SCAN_STEPS[id]) { $("stepBody").innerHTML = noScanNote(SCAN_STEPS[id]); return; }
-    $("stepBody").innerHTML = steps[id]();
+    const watch = S.edit && id === "scan" && !MOCK;          // Edit setup: the nightly re-scan's change report first
+    if (watch && S.rescan === undefined) loadRescan();
+    if (noScan() && SCAN_STEPS[id]) { $("stepBody").innerHTML = (watch ? rescanPanel() : "") + noScanNote(SCAN_STEPS[id]); return; }
+    $("stepBody").innerHTML = (watch ? rescanPanel() : "") + steps[id]();
     if (id === "connect") renderDbFields($("dbKind").value);
     if (id === "scan" && !S.discover) runDiscover();
     if (id === "linked" && people().some(needsPaths)) loadPaths();
     if (id === "pages" && !S.events) loadEvents();
     if (id === "dryrun" && !S.dry && (S.conn || MOCK)) runDry();
+  }
+
+  /* ---------- Nightly re-scan (Edit setup, Scan review step) ---------- */
+  const SEV = { high: "warn", medium: "warn", low: "" };
+  function rescanPanel() {
+    const r = S.rescan;
+    if (r === undefined || r === null) return `<section class="panel rescan" id="rescanPanel"><h3>Nightly re-scan</h3><p class="muted">Loading the last re-scan…</p></section>`;
+    if (r.error) return `<section class="panel rescan" id="rescanPanel"><h3>Nightly re-scan</h3><p class="cp-red">${esc(r.error)}</p></section>`;
+    const open = (r.changes || []).filter((c) => c.open), conf = open.filter((c) => c.fix === "confirm"), edit = open.filter((c) => c.fix === "edit");
+    const when = r.scanned_at ? new Date(r.scanned_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : null;
+    const item = (c) => `<li><span class="cp-tag ${SEV[c.severity]}">${esc(c.severity)}</span> ${esc(c.text)}${c.pages.length ? ` <small class="muted">· limits ${esc(c.pages.join(", "))}</small>` : ""}</li>`;
+    return `<section class="panel rescan" id="rescanPanel">
+        <h3>Nightly re-scan ${open.length ? `<span class="cp-tag warn">${open.length} change${open.length > 1 ? "s" : ""} to check</span>` : '<span class="cp-tag ok">no changes</span>'}</h3>
+        <p class="muted">${when ? `Last scanned ${esc(when)}.` : "Not scanned yet."} The database is scanned every night after ${r.hour_ist ?? 2}:00 (India time)${r.on === false ? " (switched off on this server)" : ""}
+          and compared with this setup. Pages a change affects show as Limited until it's dealt with.
+          <button type="button" class="btn ghost sm" data-act="rescan-now">Scan now</button></p>
+        ${edit.length ? `<p><b>The setup reads something that isn't in the database.</b> Change it in these steps (People, Linked data, Consent, or the personal columns below), then apply:</p><ul class="disc-list">${edit.map(item).join("")}</ul>` : ""}
+        ${conf.length ? `<p><b>New in the database.</b> Add any new personal columns below if the setup should cover them, then confirm:</p><ul class="disc-list">${conf.map(item).join("")}</ul>
+          <button type="button" class="btn ghost sm" data-act="rescan-confirm">Confirm ${conf.length} change${conf.length > 1 ? "s" : ""}</button>` : ""}
+      </section>`;
+  }
+  function paintRescan() { const el = $("rescanPanel"); if (el) el.outerHTML = rescanPanel(); }
+  async function loadRescan() {
+    S.rescan = null;
+    try { S.rescan = await api("GET", "/rescan"); } catch (e) { S.rescan = { error: e.message }; }
+    paintRescan();
+  }
+  async function rescanAct(path, body, done) {
+    setBusy(true); showError("");
+    try { S.rescan = await api("POST", path, body); paintRescan(); toast(done, true); if (typeof PagePlan !== "undefined") PagePlan.load(true); }
+    catch (e) { showError(e.message); }
+    finally { setBusy(false); }
   }
 
   function showError(msg) {
@@ -1381,6 +1415,8 @@ Content-Type: application/x-ndjson</pre>
       if (act === "test") return testConnection();
       if (act === "copy-sql") return copy("roSql");
       if (act === "copy-fix") return copy("rlsSql");
+      if (act === "rescan-now") return rescanAct("/rescan", {}, "Scanned");
+      if (act === "rescan-confirm") return rescanAct("/rescan/confirm", { all: true }, "Changes confirmed");
       if (act === "copy-env") return copy("envLines");
       if (act === "rediscover") { S.prevScan = S.discover; S.discover = null; return render(); }
       if (act === "scan-add") {

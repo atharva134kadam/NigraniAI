@@ -240,6 +240,55 @@ saved `discover.json`.
 - clinic MySQL: 0.45 s;
 - ShopSmart's Supabase, 17 tables through the API: 5.4 s.
 
+## The nightly re-scan
+
+**Code:** `dashboard/consent_service/schema_watch.py`. It runs the same scan every night, after 2:00 India
+time, and compares it with two things:
+- **The entity map:** every table and column the setup reads, and what each is for (people, consent, erasure,
+  link paths, sessions, activity, personal data).
+- **The baseline:** the last scan the root user confirmed. The first scan becomes the baseline.
+
+A server that was off at 2:00 runs the scan when it starts. Settings: `NIGRANI_RESCAN=0` switches it off, and
+`NIGRANI_RESCAN_HOUR` changes the hour.
+
+**The change report** (`GET /api/setup/rescan`, root user):
+
+| Change | Severity | Pages limited | Dealt with by |
+|---|---|---|---|
+| `missing_column`, `renamed_column`: a column the setup reads is gone (the report guesses the new name) | high | the pages that read it | Edit setup: change the setup, then apply |
+| `missing_table`, `renamed_table`: a table the setup reads is gone | high | the pages that read it | Edit setup |
+| `new_personal`: a personal column the setup doesn't list | medium | Data map | Confirm |
+| `dropped_table`: a table that held personal data is gone | medium | Data map | Confirm |
+| `new_table`: a table with personal columns appeared | medium | Data map | Confirm |
+| `dropped_table`, `new_table` with no personal data | low | none | Confirm |
+
+**Pages:**
+- People columns limit the Consent and Retention pages.
+- Consent columns limit Consent.
+- Erasure columns, link paths, sessions and activity times limit Retention.
+- The personal data list limits the Data map.
+
+Each open change limits its pages (C7 part `schema_change`), and each page's banner opens Edit setup at Scan
+review.
+
+**What the root user does:**
+- **Confirm** (`POST /api/setup/rescan/confirm`, `{"all": true}` or `{"ids": [...]}`). Once nothing that can
+  be confirmed is left, the latest scan becomes the new baseline.
+- **Fix in Edit setup.** A change to something the setup reads can't be confirmed away. It goes when an
+  applied edit stops reading the old name.
+- **Scan now** (`POST /api/setup/rescan`).
+
+**Stored** in `data/setup/rescan/`:
+- `latest.json` and `baseline.json`: table names, column names and categories only;
+- `confirmed.json`;
+- `history.jsonl`: one line per run, the last 60.
+
+No value is stored. Each run is written to the audit log.
+
+**Tests:** `consent_service/test_schema_watch.py`.
+
+**Measured:** ShopSmart's Supabase, 17 tables, 5.4 s per run.
+
 ## What is not in C8
 
 - **Writes of any kind.** NigraniAI checks that erasures happened. It never makes them.

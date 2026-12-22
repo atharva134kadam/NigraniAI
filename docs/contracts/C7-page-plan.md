@@ -20,6 +20,9 @@ Example: [examples/page-plan.hotel.json](examples/page-plan.hotel.json).
   log source, and the setup (people, consent and erasure columns, activity signals, retention rules, detectors).
 - **Caching:** the result is kept for 5 minutes. `trigger` is `start` for the first plan after the service
   starts and `refresh` after that. `activate`, `edit` and `nightly` come with Edit setup and the nightly re-scan.
+- **The nightly re-scan** (`schema_watch.py`) adds facts too. Each open change limits the pages it affects with
+  the part `schema_change` (fix step `scan`). The plan worked out after a re-scan has the trigger `nightly`.
+  Unavailable pages and the always-full ones stay as they are. See C8, "The nightly re-scan".
 - **Which logs count:** NigraniAI's shared Supabase log tables have no client column, so they count only for a
   client whose `client.json` says `"logs": {"source": "guardrail_tables"}` (ShopSmart). A client using the log
   service (`log_service`) counts only its own lines in ClickHouse. Until those arrive, `app_logs` is `waiting`
