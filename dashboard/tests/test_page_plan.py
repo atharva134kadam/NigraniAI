@@ -127,6 +127,15 @@ class BuildPlan(unittest.TestCase):
         for kids in ({"found": True, "checked": True}, {"found": False, "checked": False}):
             self.assertEqual(self.plan(children=kids)[0]["consent"]["state"], "full")
 
+    def test_template_checks_follow_their_sources(self):
+        dets = DETECTORS + [{"id": "T1", "source": "database_logs"}, {"id": "T3", "source": "activity_logs", "event": "Staff exported the guest register"}]
+        _, d, out = self.plan(detectors=dets, db_activity={"state": "off"})
+        self.assertEqual((d["T1"]["on"], d["T1"]["missing"][0]["need"]), (False, "db_activity"))
+        self.assertEqual(d["T3"]["missing"][0]["need"], "event_mapping")
+        bad = copy.deepcopy(out)
+        bad["detectors"][-2]["id"] = "X1"
+        self.assertIn("then any template checks", " | ".join(pp.check_page_plan(bad)))
+
     def test_waiting_and_ago(self):
         _, _, out = self.plan(app_logs={"state": "waiting"})
         self.assertEqual(out["sources"][1]["text"], "Set up, no app log lines yet")

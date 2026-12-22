@@ -81,8 +81,15 @@ Page ids are the dashboard's views: `dashboard`, `telemetry`, `consent`, `datama
 
 ### detectors[]
 
-One entry each for `D1`–`D7` and `ML` (the anomaly model). `on: true` has an empty `missing`. `on: false`
-lists what is missing, in the same shape as a page's `missing[]`.
+One entry each for `D1`–`D7` and `ML` (the anomaly model), then the industry template's own checks, `T1`,
+`T2` ... (for example Hospitality's "Bulk read of guest ID records"). `on: true` has an empty `missing`.
+`on: false` lists what is missing, in the same shape as a page's `missing[]`.
+
+**Template checks.** A template's `extra_detectors` (see `templates/schema.json`) join the starting breach
+rules at setup and are locked by the DPDP baseline like D1–D7. A check with a `table_pattern` watches the
+client's matching tables, as database logs name them (`schema.table` and bare); it is left out when no table
+matches. A check on an event works like D5 and D7: the template declares the event, and the admin gives its
+name in the wizard's Pages and alerts step.
 
 **Detectors that watch the client's own events.** D5 ("a staff member opened the full list of people at once")
 and D7 ("an erasure or retention job failed") look for an event that every client names differently in its

@@ -497,15 +497,7 @@ def validate_retention(doc):
 
 
 # Fields a detector may match or group on, with their type.
-DETECTOR_FIELDS = {
-    "activity_logs": {"service": "text", "level": "text", "kind": "text", "event": "text", "route": "text",
-                      "http_method": "text", "http_status": "int", "actor_type": "text", "actor_ref": "text",
-                      "data_category": "text", "severity": "text", "purpose": "text", "consent_status": "text",
-                      "risk_indicators": "array", "masked_pii_types": "array"},
-    "database_logs": {"service": "text", "level": "text", "event": "text", "operation": "text", "db_table": "text",
-                      "data_category": "text", "personal_data": "bool", "row_count": "int", "status": "text",
-                      "sql_state": "text", "slow": "bool", "duration_ms": "int"},
-}
+DETECTOR_FIELDS = client_config.DETECTOR_FIELDS     # the fields of each log source a detector can use
 DETECTOR_OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "is", "has"}
 WINDOW_UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
 CATEGORIES = {"confidentiality", "integrity", "availability"}
@@ -4916,7 +4908,7 @@ def edit_draft(d):
 
 def edit_problems(draft):
     problems = setup_api.check_draft(draft, setup_templates(), _setup_json("discover.json"))
-    return problems + setup_api.event_problems(draft.get("events"), setup_core()["breach"].get("events") or {})
+    return problems + setup_api.event_problems(draft.get("events"), event_catalogue()[0])
 
 
 def setup_templates():
@@ -4931,14 +4923,26 @@ def setup_core():
     return {k: json.loads((d / f"default_{k}.json").read_text(encoding="utf-8")) for k in ("policy", "breach", "datamap")}
 
 
+def event_catalogue(template_id=None):
+    """(events, detectors) the client's logs are asked to name. The wizard: every client's (D5, D7) plus the chosen
+    template's own checks (T1 ...). Edit setup: the client's own starting breach rules."""
+    if not SETUP_MODE:
+        b = baseline_of("breach")
+        return b.get("events") or setup_core()["breach"].get("events") or {}, b.get("detectors") or []
+    core = setup_core()["breach"]
+    tpl = next((t for t in setup_templates() if t["id"] == template_id), None) or {}
+    return {**(core.get("events") or {}), **(tpl.get("events") or {})}, (core.get("detectors") or []) + (tpl.get("extra_detectors") or [])
+
+
 def setup_events():
     """The events the detectors watch, for the wizard's "Pages and alerts" step: what each means, which detectors
     need it, an example name and the name in the draft so far. An event left unnamed keeps its detectors off."""
-    core = setup_core()["breach"]
-    named = (_setup_json(DRAFT_FILE) or (current_as_draft() if not SETUP_MODE else {})).get("events") or {}
+    draft = _setup_json(DRAFT_FILE) or (current_as_draft() if not SETUP_MODE else {})
+    named = draft.get("events") or {}
+    events, dets = event_catalogue((draft.get("client") or {}).get("template"))
     return {"events": [{"id": k, "text": v.get("text", ""), "example": v.get("example", ""), "name": named.get(k, ""),
-                        "detectors": [d["id"] for d in core.get("detectors") or [] if d.get("event") == k]}
-                       for k, v in (core.get("events") or {}).items()]}
+                        "detectors": [d["id"] for d in dets if d.get("event") == k]}
+                       for k, v in events.items()]}
 
 
 def setup_audit_guide(body):
@@ -5050,7 +5054,7 @@ def setup_check(draft):
     if not tpl or problems:
         return problems or ["choose an industry template"], [], None, None
     core = setup_core()
-    problems += setup_api.event_problems(draft.get("events"), core["breach"].get("events") or {})
+    problems += setup_api.event_problems(draft.get("events"), event_catalogue(tpl["id"])[0])
     if problems:
         return problems, [], None, None
     tdir = client_config.templates_dir(CLIENT_CFG) / tpl["id"]

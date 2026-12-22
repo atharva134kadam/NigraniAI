@@ -141,6 +141,8 @@ def discover(body, data_dir: Path, templates_root: Path | None = None):
         samples, est, errors = db_scan.read_samples(c, schema) if (body or {}).get("sample", True) is not False else ({}, {}, {})
         out = describe_schema(schema, fks, samples, est, errors)
         del samples                                       # the sampled values go no further than the scan
+        sname = getattr(c, "schema_name", None) or getattr(c, "database", None) or "public"
+        out["schema_name"] = sname if re.fullmatch(r"[A-Za-z0-9_$-]{1,64}", str(sname)) else "public"   # database logs name tables schema.table
     finally:
         c.close()
     tid = str((body or {}).get("template") or "")
@@ -638,6 +640,31 @@ def _has_col(discovered, table, col):
     return any(t["name"] == table and any(c["name"] == col for c in t["columns"]) for t in (discovered or {}).get("tables", []))
 
 
+MAX_IN = 200                                              # the longest value an 'in' condition may hold (server.validate_detector)
+
+
+def template_checks(template: dict, discovered: dict | None) -> list:
+    """The template's own breach checks (T1, T2 ...) for this client. A table pattern becomes a 'db_table in'
+    condition on the matching tables, as database logs name them (schema.table) and bare; a check whose
+    pattern matches no table is left out. Event checks keep an empty event name until the admin gives it."""
+    out = []
+    schema = (discovered or {}).get("schema_name") or "public"
+    for td in template.get("extra_detectors") or []:
+        d = {"id": td["id"], "enabled": True, **{k: copy.deepcopy(v) for k, v in td.items() if k not in ("id", "table_pattern")}}
+        if td.get("table_pattern"):
+            names = []
+            for t in _tables_matching(td["table_pattern"], discovered):
+                pair = [f"{schema}.{t}", t]
+                if len(",".join(names + pair)) > MAX_IN:
+                    break
+                names += pair
+            if not names:
+                continue
+            d["match"] = [{"field": "db_table", "op": "in", "value": ",".join(names)}] + d["match"]
+        out.append(d)
+    return out
+
+
 def build_rule_sets(draft: dict, template: dict, discovered: dict | None, core: dict) -> dict:
     """Version 1 of the policy, retention schedule, breach settings and data map for a new client, from its
     template, the draft and the discovered tables. `core` holds the rule parts every client gets (consent
@@ -735,6 +762,9 @@ def build_rule_sets(draft: dict, template: dict, discovered: dict | None, core: 
     breach = copy.deepcopy(core["breach"])
     breach.update(name=f"{c['name']} breach response", organisation=c["name"],
                   contact={"name": "", "role": "Data Protection Officer", "email": "", "phone": ""})
+    breach["detectors"] += template_checks(template, discovered)
+    if template.get("events"):
+        breach["events"] = {**(breach.get("events") or {}), **copy.deepcopy(template["events"])}
     name_events(breach, draft.get("events"), keep_unnamed=False)
     datamap = {"_about": core["datamap"].get("_about", ""), "services": {}, "processors": [], "ignore_tables": [],
                "tables": {t: {"purposes": [purpose_for(t)]} for t in [ln["path"][0]["table"] for ln in view["links"]] + [x["table"] for x in view["people"]]}}

@@ -225,5 +225,134 @@
       "needs_legal_review": false
     }
   ],
-  "extra_detectors": []
+  "extra_detectors": [
+    {
+      "id": "T1",
+      "name": "Bulk read of KYC records",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "table_pattern": "kyc|(^|_)id_documents?$|(identity|pan|aadhaa?r)_verifications?$|identity_checks?$",
+      "match": [
+        {
+          "field": "operation",
+          "op": "in",
+          "value": "SELECT,COPY"
+        }
+      ],
+      "measure": "sum",
+      "sum_field": "row_count",
+      "threshold": 50,
+      "window": {
+        "n": 10,
+        "unit": "minutes"
+      },
+      "group_by": "service",
+      "why": "50 or more rows of KYC records read within 10 minutes. KYC records hold ID numbers and documents; a support or operations task needs one customer's at a time. Needs database logs that record how many rows a query returned; with pgAudit or a MariaDB audit log only, the 'copied out' check covers bulk exports.",
+      "steps": [
+        "Find the query, the database login and where the data went",
+        "Revoke or rotate the login used",
+        "Work out whose KYC records were read, and start the breach clock if it wasn't authorised"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5) (reasonable security safeguards), s.2(u)"
+    },
+    {
+      "id": "T2",
+      "name": "KYC records copied out of the database",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "table_pattern": "kyc|(^|_)id_documents?$|(identity|pan|aadhaa?r)_verifications?$|identity_checks?$",
+      "match": [
+        {
+          "field": "operation",
+          "op": "eq",
+          "value": "COPY"
+        }
+      ],
+      "measure": "count",
+      "threshold": 1,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "service",
+      "why": "A COPY of a table holding KYC records is how pg_dump and \\copy export a whole table. The app itself never needs it, so treat each one as a possible exfiltration until a named person explains it.",
+      "steps": [
+        "Find who ran it, from where, and where the file went",
+        "If it wasn't an approved backup, revoke the login and start the breach clock"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5) (reasonable security safeguards), s.2(u)"
+    },
+    {
+      "id": "T3",
+      "name": "Many KYC documents opened by one person",
+      "category": "confidentiality",
+      "severity": "high",
+      "auto_open": false,
+      "source": "activity_logs",
+      "event": "kyc_document_viewed",
+      "match": [
+        {
+          "field": "event",
+          "op": "eq",
+          "value": ""
+        }
+      ],
+      "measure": "count",
+      "threshold": 20,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "actor_ref",
+      "why": "Opening many customers' ID documents in an hour is the usual shape of insider misuse or a stolen staff account.",
+      "steps": [
+        "Confirm the staff member's task and the customers involved",
+        "Suspend the staff account if the views weren't part of a task"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5) (access control)"
+    },
+    {
+      "id": "T4",
+      "name": "Burst of failed one-time codes",
+      "category": "confidentiality",
+      "severity": "high",
+      "auto_open": false,
+      "source": "activity_logs",
+      "event": "otp_failed",
+      "match": [
+        {
+          "field": "event",
+          "op": "eq",
+          "value": ""
+        }
+      ],
+      "measure": "count",
+      "threshold": 10,
+      "window": {
+        "n": 10,
+        "unit": "minutes"
+      },
+      "group_by": "service",
+      "why": "Many wrong one-time codes in minutes suggest someone trying to take over accounts (SIM swap, phishing). Money can move once a code gets through.",
+      "steps": [
+        "Check whether a code later succeeded for the same accounts",
+        "Freeze payouts for those accounts and contact the customers"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5); RBI Master Direction on Digital Payment Security Controls 2021"
+    }
+  ],
+  "events": {
+    "kyc_document_viewed": {
+      "text": "Staff opened a customer's KYC document",
+      "example": "KYC_DOCUMENT_VIEWED"
+    },
+    "otp_failed": {
+      "text": "Someone entered a wrong one-time code",
+      "example": "OTP_FAILED"
+    }
+  }
 }
