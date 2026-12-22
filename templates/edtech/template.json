@@ -1,0 +1,218 @@
+{
+  "config_version": 1,
+  "id": "edtech",
+  "name": "Edtech",
+  "description": "Online courses, coaching or school app: students (often under 18), parents, courses, exams, certificates and fees. Children's data needs a parent's consent and no tracking or targeted ads.",
+  "principal_label": {
+    "singular": "Student",
+    "plural": "Students"
+  },
+  "purposes": [
+    {
+      "id": "account",
+      "name": "Student account",
+      "description": "Sign-in, profile and support",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact"
+      ]
+    },
+    {
+      "id": "parent_consent",
+      "name": "Parent or guardian consent",
+      "description": "Checking that a parent or guardian agrees before a student under 18 uses the app (DPDP s.9)",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact",
+        "children"
+      ]
+    },
+    {
+      "id": "learning",
+      "name": "Courses and progress",
+      "description": "Enrolments, lessons, assignments, tests, doubts and progress reports",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "learning records",
+        "children"
+      ]
+    },
+    {
+      "id": "exams",
+      "name": "Exams and certificates",
+      "description": "Running exams (including proctoring), results and certificates",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "learning records",
+        "images"
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Fees and payments",
+      "description": "Course fees, refunds and tax invoices",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "financial",
+        "transaction"
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers and news",
+      "description": "Course offers and newsletters, only with an opt-in and never to students under 18 (DPDP s.9(3): no targeted ads to children)",
+      "legal_basis": "consent",
+      "consent_type": "opt_in",
+      "data_categories": [
+        "contact"
+      ]
+    }
+  ],
+  "table_hints": [
+    {
+      "pattern": "guardians?$|(^|_)parents?$|parent_consents?$",
+      "purpose": "parent_consent",
+      "on_erasure": "report",
+      "label": "Parents and guardians"
+    },
+    {
+      "pattern": "proctor|exam_recordings?$|webcam|snapshots?$",
+      "purpose": "exams",
+      "on_erasure": "delete",
+      "label": "Exam recordings"
+    },
+    {
+      "pattern": "results?$|grades?$|marks?$|certificates?$|transcripts?$|report_cards?$",
+      "purpose": "exams",
+      "on_erasure": "report",
+      "label": "Results and certificates"
+    },
+    {
+      "pattern": "enrol(l)?ments?$|progress|lesson_views?$|submissions?$|assignments?$|attempts?$|quiz",
+      "purpose": "learning",
+      "on_erasure": "delete",
+      "label": "Course progress",
+      "activity": true
+    },
+    {
+      "pattern": "(^|_)posts?$|comments?$|messages?$|doubts?$|forum",
+      "purpose": "learning",
+      "on_erasure": "anonymise",
+      "label": "Posts and questions"
+    },
+    {
+      "pattern": "payments?$|invoices?$|fees?$|refunds?$|(^|_)orders?$",
+      "purpose": "payments",
+      "on_erasure": "keep",
+      "hold": "L1",
+      "label": "Fees and payments",
+      "activity": true
+    },
+    {
+      "pattern": "newsletter|referrals?$|rewards?$|coupons?$",
+      "purpose": "offers",
+      "on_erasure": "delete",
+      "label": "Offers and referrals"
+    },
+    {
+      "pattern": "logins?$|sessions?$|refresh_tokens?$|otps?$",
+      "purpose": "account",
+      "on_erasure": "delete",
+      "label": "Sign-ins"
+    }
+  ],
+  "retention": [
+    {
+      "id": "E1",
+      "name": "Erase data after an erasure request",
+      "type": "erasure",
+      "keep": {
+        "n": 30,
+        "unit": "days"
+      },
+      "legal": true,
+      "ref": "DPDP Act s.12(3)",
+      "basis": "Erase once asked, except fee records the tax law requires keeping. Results and certificates are listed for the admin to decide: no single law sets how long an online course keeps them.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "L1",
+      "name": "Fees and tax invoices",
+      "type": "legal_minimum",
+      "table_pattern": "payments?$|invoices?$|fees?$|refunds?$|(^|_)orders?$",
+      "keep": {
+        "n": 72,
+        "unit": "months"
+      },
+      "legal": true,
+      "ref": "CGST Act 2017, s.36",
+      "basis": "Accounts are kept for 72 months from the due date of the annual return for the year.",
+      "needs_legal_review": true
+    },
+    {
+      "id": "L3",
+      "name": "Logs of processing",
+      "type": "legal_minimum",
+      "table_pattern": "^activity_logs$",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "DPDP Rules 2025, Rule 8(3)",
+      "basis": "Personal data, traffic data and logs of processing are kept for at least one year.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "P1",
+      "name": "Exam recordings",
+      "type": "age",
+      "table_pattern": "proctor|exam_recordings?$|webcam|snapshots?$",
+      "keep": {
+        "n": 90,
+        "unit": "days"
+      },
+      "action": "delete",
+      "legal": false,
+      "basis": "Webcam and screen recordings show students' faces and homes. Keep them only until results are final and appeals are closed; 90 days is a default.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "A1",
+      "name": "Expired sign-in sessions and one-time codes",
+      "type": "age",
+      "table_pattern": "logins?$|sessions?$|refresh_tokens?$|otps?$",
+      "keep": {
+        "n": 1,
+        "unit": "days"
+      },
+      "action": "delete",
+      "legal": false,
+      "basis": "A session or one-time code has no use once it expires.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "I1",
+      "name": "Erase inactive accounts",
+      "type": "inactivity",
+      "keep": {
+        "n": 3,
+        "unit": "years"
+      },
+      "notice_hours": 48,
+      "legal": false,
+      "basis": "Erase student accounts after 3 years with no enrolment, payment or sign-in, warning 48 hours before. The DPDP Rules require this only of large platforms (Third Schedule); for a course app it is a sensible limit, not a legal one.",
+      "needs_legal_review": false
+    }
+  ],
+  "extra_detectors": []
+}

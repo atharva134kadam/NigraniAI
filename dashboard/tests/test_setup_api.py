@@ -569,6 +569,59 @@ class FintechTemplate(unittest.TestCase):
         self.assertTrue(any("K1" in i for i in sa.baseline_problems(sa.build_rule_sets(weaker, self.tpl, self.discovered, CORE), sets)))
 
 
+class EdtechTemplate(unittest.TestCase):
+    """The edtech template: students, often children; only fee records are held on erasure."""
+
+    def setUp(self):
+        self.tpl = json.loads((TEMPLATES / "edtech" / "template.json").read_text(encoding="utf-8"))
+        cols = lambda *n: [{"name": c, "type": "text"} for c in ("id",) + n]
+        self.schema = {"students": cols("full_name", "email", "phone", "date_of_birth", "privacy_notice_version", "consented_at",
+                                        "marketing_opt_in", "deletion_requested_at", "erased_at", "created_at"),
+                       "guardians": cols("student_id", "full_name", "phone", "created_at"),
+                       "enrollments": cols("student_id", "course_id", "created_at"),
+                       "exam_results": cols("student_id", "score", "created_at"),
+                       "proctoring_snapshots": cols("student_id", "image_url", "created_at"),
+                       "course_orders": cols("student_id", "amount", "created_at")}
+        fks = [{"table": t, "column": "student_id", "ref_table": "students", "ref_column": "id"} for t in self.schema if t != "students"]
+        self.discovered = sa.describe_schema(self.schema, fks)
+
+    def hint(self, table):
+        import re
+        h = next((h for h in self.tpl["table_hints"] if re.search(h["pattern"], table, re.I)), None)
+        return h and (h["on_erasure"], h.get("hold"))
+
+    def test_tables_get_the_right_erasure(self):
+        expect = {"guardians": ("report", None), "parent_consents": ("report", None), "proctoring_snapshots": ("delete", None),
+                  "exam_recordings": ("delete", None), "exam_results": ("report", None), "certificates": ("report", None),
+                  "quiz_attempts": ("delete", None), "enrollments": ("delete", None), "course_progress": ("delete", None),
+                  "doubts": ("anonymise", None), "course_orders": ("keep", "L1"), "fee_payments": ("keep", "L1"),
+                  "sessions": ("delete", None), "courses": None}
+        self.assertEqual({t: self.hint(t) for t in expect}, expect)
+
+    def test_only_a_law_holds_data_and_offers_are_opt_in(self):
+        legal = {r["id"] for r in self.tpl["retention"] if r["legal"]}
+        self.assertTrue(all(h.get("hold") in legal for h in self.tpl["table_hints"] if h["on_erasure"] == "keep"))
+        offers = next(p for p in self.tpl["purposes"] if p["id"] == "offers")
+        self.assertEqual(offers["consent_type"], "opt_in")
+        self.assertIn("under 18", offers["description"])
+
+    def test_rule_sets_meet_the_baseline(self):
+        em = {"principal": {"table": "students", "id": "id", "name": "full_name", "email": "email", "phone": "phone", "created_at": "created_at"},
+              "linked": [{"table": t, "via": "student_id", "label": t, "on_erasure": self.hint(t)[0], **({"hold": self.hint(t)[1]} if self.hint(t)[1] else {})}
+                         for t in ("guardians", "enrollments", "exam_results", "proctoring_snapshots", "course_orders")],
+              "erasure": {"notice_version": "privacy_notice_version", "consented_at": "consented_at", "marketing_opt_in": "marketing_opt_in",
+                          "deletion_requested_at": "deletion_requested_at", "erased_at": "erased_at", "anonymised_name": "Erased student"}}
+        draft = sa.normalise_draft({"step": 8, "client": {"name": "LearnCo", "template": "edtech", "singular": "Student", "plural": "Students",
+                                                         "db_kind": "postgres"}, "entity_map": em, "policy": {"purposes": []},
+                                    "retention": {"rules": []}, "log_mapping": {"source": "log_service"}})
+        self.assertEqual(sa.check_draft(draft, [self.tpl], self.discovered), [])
+        sets = sa.build_rule_sets(draft, self.tpl, self.discovered, CORE)
+        self.assertEqual(sa.baseline_problems(sets, sets), [])
+        ret = {r["id"]: r for r in sets["retention"]["rules"]}
+        self.assertEqual((ret["P1"]["table"], ret["L1"]["table"]), ("proctoring_snapshots", "course_orders"))
+        self.assertIn("children", json.dumps(sets["policy"]["purposes"]))
+
+
 class HospitalityReference(unittest.TestCase):
     """The hospitality template's reference setup (the hotel demo database, entity map version 2)."""
 
