@@ -146,3 +146,43 @@ readable but not activity (a checkpoint, a `SET`) is dropped and counted in `dro
 - **Member 2:** the audit setup guides (pgAudit, MySQL audit) end with the `log_line_prefix` above and the
   shipper config to use.
 - **ShopSmart:** nothing changes. It keeps reading NigraniAI's shared Supabase tables.
+
+## 8. Turning database activity on (the setup guides)
+
+The wizard's Logs step (step 8) shows ready-to-run steps for the client's own database:
+- **Code:** `dashboard/consent_service/audit_guides.py`.
+- **Route:** `POST /api/setup/audit-guide`, with `{"db_kind", "kind", "tables"}`.
+
+The tables are the client's people tables and every table with a personal column marked on Scan review. They
+must be in the last scan, and they are checked and quoted before they go into the SQL.
+
+| Guide | What it turns on | How the lines arrive |
+|---|---|---|
+| `postgres` | pgAudit object logging on exactly the personal-data tables: a `nigrani_auditor` role that can't sign in holds `SELECT, INSERT, UPDATE, DELETE` on them, with `pgaudit.role` pointing at it. `pgaudit.log = 'ddl, role'` adds schema changes and grants. `log_parameter` is off, and the `log_line_prefix` is the one above | Fluent Bit or Vector `postgres` config → `?format=postgres_log` |
+| `supabase` | The same, set per role, as Supabase requires: `pgaudit.role` and `pgaudit.log` on `authenticator` (the API) and `postgres` (the SQL editor) | The Supabase puller, with a token limited to "Logs: read only" |
+| `mariadb` | The `server_audit` plugin: `CONNECT,QUERY_DML,QUERY_DDL`, with the same settings in `my.cnf` so they survive a restart | `mysql` config → `?format=mysql_audit` |
+| `percona` | Percona Server 8.0 `audit_log`, JSON | `mysql` config → `?format=mysql_audit` |
+| `mysql` | MySQL Community has no audit plugin: the slow query log and the error log only. The pages that need database activity stay Limited | `mysql` config → `?format=mysql_log` |
+
+**What every guide has in common:**
+- NigraniAI's own login, `nigrani_reader`, is left out. On PostgreSQL its `pgaudit.role` is set to `''`. On
+  Supabase it gets no setting. On MariaDB and Percona it is in the exclude list.
+- Each guide has a check step and an undo step.
+- NigraniAI never asks for an admin login. The client runs these steps.
+
+**Tested on real databases:**
+- **PostgreSQL 16 with pgAudit 16:**
+  - an app login's insert, read and update of an audited table each gave an `AUDIT: OBJECT` line;
+  - a table that isn't audited gave none;
+  - `nigrani_reader`'s read gave none;
+  - `ALTER TABLE` and `GRANT` gave `AUDIT: SESSION` lines;
+  - the undo removed everything.
+- **The Supabase SQL**, on the same server with an `authenticator` login that does `SET ROLE authenticated`:
+  the API's read was recorded and `nigrani_reader`'s wasn't. It hasn't been run on a real Supabase project yet.
+- **MariaDB 11.4:**
+  - the app's queries and a failed sign-in were recorded;
+  - `nigrani_reader`'s queries were left out, though its connects still appear;
+  - the `my.cnf` block kept the plugin on after a restart.
+- **MySQL 8.4:** a slow statement reached the slow log, a failed sign-in reached the error log, and the settings
+  survived a restart.
+- **Percona Server:** not run.

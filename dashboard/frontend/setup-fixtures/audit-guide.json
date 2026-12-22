@@ -1,0 +1,57 @@
+{
+ "kind": "postgres",
+ "title": "PostgreSQL with pgAudit",
+ "tables": [
+  "public.appointments",
+  "public.lab_results",
+  "public.patients",
+  "public.prescriptions"
+ ],
+ "fits": "PostgreSQL 12 or later that you run yourself, where you can edit postgresql.conf and install packages. On Amazon RDS / Aurora the same settings go in the DB parameter group, and the auditor role must be named rds_pgaudit.",
+ "steps": [
+  {
+   "title": "Install pgAudit",
+   "lang": "shell",
+   "text": "Install the package for your PostgreSQL version (the example is PostgreSQL 16 on Debian or Ubuntu).",
+   "code": "sudo apt-get install postgresql-16-pgaudit"
+  },
+  {
+   "title": "Turn on pgAudit and the server log, then restart PostgreSQL",
+   "lang": "ini",
+   "text": "In postgresql.conf. Add pgaudit to shared_preload_libraries if it already lists other libraries. This needs a restart; everything after it doesn't.",
+   "code": "shared_preload_libraries = 'pgaudit'\nlogging_collector = on\nlog_line_prefix = '%m [%p] %q%u@%d '     # time, process, user@database: the log service reads these\nlog_timezone = 'UTC'\nlog_connections = on                  # optional: sign-ins"
+  },
+  {
+   "title": "Audit the personal-data tables (run as a superuser)",
+   "lang": "sql",
+   "text": "An auditor role that can't sign in holds grants on exactly the 4 tables that hold personal data, so pgAudit records every read and change of them and nothing else. Schema changes and grants are recorded too. NigraniAI's own login (nigrani_reader) is left out.",
+   "code": "CREATE EXTENSION IF NOT EXISTS pgaudit;\nCREATE ROLE \"nigrani_auditor\" NOLOGIN;\nGRANT SELECT, INSERT, UPDATE, DELETE ON \"public\".\"appointments\" TO \"nigrani_auditor\";\nGRANT SELECT, INSERT, UPDATE, DELETE ON \"public\".\"lab_results\" TO \"nigrani_auditor\";\nGRANT SELECT, INSERT, UPDATE, DELETE ON \"public\".\"patients\" TO \"nigrani_auditor\";\nGRANT SELECT, INSERT, UPDATE, DELETE ON \"public\".\"prescriptions\" TO \"nigrani_auditor\";\nALTER SYSTEM SET pgaudit.role = 'nigrani_auditor';\nALTER SYSTEM SET pgaudit.log = 'ddl, role';\nALTER SYSTEM SET pgaudit.log_relation = on;\nALTER SYSTEM SET pgaudit.log_parameter = off;     -- statement values are never needed\nALTER ROLE \"nigrani_reader\" SET pgaudit.role = '';      -- NigraniAI's own reads aren't activity\nSELECT pg_reload_conf();"
+  },
+  {
+   "title": "Send the log to NigraniAI",
+   "lang": "shell",
+   "text": "Run a log shipper on the database server with NigraniAI's ready-made config. It reads the PostgreSQL log and posts it to the log service's /ingest?format=postgres_log with your API key.",
+   "code": "NIGRANI_HOST=<your NigraniAI log service> NIGRANI_PORT=443 NIGRANI_TLS=On NIGRANI_KEY=<API key> \\\n  fluent-bit -c log-service/shippers/fluent-bit/postgres.conf\n# or Vector: log-service/shippers/vector/postgres.toml"
+  }
+ ],
+ "check": {
+  "text": "Sign in as your app's login (not the NigraniAI one), read one row, then look in the newest log file for a line with AUDIT: OBJECT. Then press Check logs are arriving below.",
+  "code": "SELECT 1 FROM \"public\".\"appointments\" LIMIT 1;",
+  "lang": "sql"
+ },
+ "undo": {
+  "lang": "sql",
+  "code": "ALTER SYSTEM RESET pgaudit.role;\nALTER SYSTEM RESET pgaudit.log;\nALTER SYSTEM RESET pgaudit.log_relation;\nALTER SYSTEM RESET pgaudit.log_parameter;\nALTER ROLE \"nigrani_reader\" RESET pgaudit.role;\nSELECT pg_reload_conf();\nREVOKE ALL ON \"public\".\"appointments\" FROM \"nigrani_auditor\";\nREVOKE ALL ON \"public\".\"lab_results\" FROM \"nigrani_auditor\";\nREVOKE ALL ON \"public\".\"patients\" FROM \"nigrani_auditor\";\nREVOKE ALL ON \"public\".\"prescriptions\" FROM \"nigrani_auditor\";\nDROP ROLE \"nigrani_auditor\";"
+ },
+ "sends": "/ingest?format=postgres_log",
+ "notes": [
+  "New tables with personal data need the same GRANT to nigrani_auditor; the nightly re-scan lists them.",
+  "PostgreSQL 15 or later can write jsonlog instead (log_destination = 'jsonlog'); it is read the same way."
+ ],
+ "choices": [
+  {
+   "kind": "postgres",
+   "title": "PostgreSQL with pgAudit"
+  }
+ ]
+}
