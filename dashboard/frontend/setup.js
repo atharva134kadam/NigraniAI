@@ -80,7 +80,7 @@ const Setup = (() => {
 
   /* ---------- API (real or mock) ---------- */
   async function loadFixtures() {
-    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "paths", "events", "dry-run"]) {
+    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "paths", "events", "dry-run", "audit-guide"]) {
       try {
         const r = await fetch(`setup-fixtures/${n}.json`, { cache: "no-store" });
         if (r.ok) S.mockFixtures[n] = await r.json();
@@ -236,7 +236,40 @@ const Setup = (() => {
     if (id === "scan" && !S.discover) runDiscover();
     if (id === "linked" && people().some(needsPaths)) loadPaths();
     if (id === "pages" && !S.events) loadEvents();
+    if (id === "logs" && S.audit?.key !== auditKey()) loadAudit(S.audit?.kind);
     if (id === "dryrun" && !S.dry && (S.conn || MOCK)) runDry();
+  }
+
+  /* ---------- Database activity: the audit setup guide (Logs step) ---------- */
+  // The tables to audit: every table of people and every table with a personal column marked on Scan review.
+  const auditTables = () => [...new Set([...people().map((p) => p.table), ...S.draft.entity_map.personal_data.map((x) => x.table)].filter(Boolean))].sort();
+  const auditKey = () => `${S.draft.client.database.kind}|${auditTables().join(",")}`;
+  function auditBox() {
+    const g = S.audit;
+    const head = `<h4>4 · Database activity (optional, recommended)</h4>
+      <p class="muted">Lets the Data map show who reads each table, and turns on the breach checks that watch the database itself. Run these once on your database; NigraniAI never asks for an admin login.</p>`;
+    if (!g || g.loading) return `${head}<p class="muted">Preparing the steps for your database…</p>`;
+    if (g.error) return `${head}<p class="cp-red">${esc(g.error)}</p>`;
+    const code = (c, id) => c ? `<div class="guide-code"><pre id="${id}">${esc(c)}</pre><button type="button" class="btn ghost sm" data-copy="${id}">Copy</button></div>` : "";
+    return `${head}
+      ${g.choices.length > 1 ? `<label class="field"><span>Your database</span><select id="auditKind">${g.choices.map((c) => `<option value="${esc(c.kind)}" ${c.kind === g.kind ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></label>` : `<p><b>${esc(g.title)}</b></p>`}
+      <p class="muted">${esc(g.fits)}</p>
+      ${g.tables.length ? `<p class="muted">Audited: ${g.tables.length} table${g.tables.length > 1 ? "s" : ""} with personal data (${esc(g.tables.slice(0, 6).join(", "))}${g.tables.length > 6 ? "…" : ""}).</p>` : ""}
+      <ol class="guide-steps">${g.steps.map((st, i) => `<li><b>${esc(st.title)}</b><p>${esc(st.text)}</p>${code(st.code, `guide${i}`)}</li>`).join("")}
+        <li><b>Check it works</b><p>${esc(g.check.text)}</p>${code(g.check.code, "guideCheck")}</li></ol>
+      <details><summary>Turn it off again</summary>${code(g.undo.code, "guideUndo")}</details>
+      ${g.notes?.length ? `<ul class="muted guide-notes">${g.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
+  }
+  async function loadAudit(kind) {
+    const key = auditKey();
+    S.audit = { loading: true, key, kind };
+    const paint = () => { const el = $("auditBox"); if (el) el.innerHTML = auditBox(); };
+    paint();
+    try {
+      const g = await api("POST", "/audit-guide", { db_kind: S.draft.client.database.kind, kind, tables: auditTables() });
+      S.audit = { ...g, key };
+    } catch (e) { S.audit = { error: e.message, key, kind }; }
+    paint();
   }
 
   /* ---------- Nightly re-scan (Edit setup, Scan review step) ---------- */
@@ -527,6 +560,7 @@ Authorization: Bearer &lt;API key&gt;
 Content-Type: application/x-ndjson</pre>
               <p class="muted"><b>The API key:</b> your NigraniAI admin makes it for client <code>${esc(clientId())}</code> with <code>java -jar log-service.jar keygen ${esc(clientId())}</code> and gives it to you. The wizard can't hand it out yet.</p>
             </section>
+            <section class="panel log-box" id="auditBox">${auditBox()}</section>
           </div>
           <div class="log-btns"><button type="button" class="btn ghost sm" data-act="check-logs">Check logs are arriving</button><span id="logCheckResult" class="test-result" hidden></span></div>
         </form>`;
@@ -1402,6 +1436,8 @@ Content-Type: application/x-ndjson</pre>
     S.bound = true;
     const root = $("setupBody");
     root.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-copy]");
+      if (c) return copy(c.dataset.copy);
       const b = e.target.closest("[data-act], [data-principal], [data-goto], [data-tab], [data-rollback]");
       if (!b || S.busy) return;
       if (b.dataset.tab) { if (S.tab === "change" && $("stepBody")) keepTyped(); S.tab = b.dataset.tab; if (S.tab === "versions") { S.versions = null; loadVersions(); } return render(); }
@@ -1461,6 +1497,7 @@ Content-Type: application/x-ndjson</pre>
     root.addEventListener("change", (e) => {
       const t = e.target;
       if (t.id === "ackFull") { S.ack = t.checked; return; }
+      if (t.id === "auditKind") return loadAudit(t.value);
       if (t.id === "dbKind") { S.readOnly = null; S.connOk = false; return renderDbFields(t.value); }
       if (t.name === "sb_mode") { S.readOnly = null; S.connOk = false; S.ack = false; return renderDbFields("supabase", t.value); }
       if (t.closest("#connectForm")) { S.readOnly = null; S.connOk = false; S.ack = false; return; }   // changed settings must be tested again

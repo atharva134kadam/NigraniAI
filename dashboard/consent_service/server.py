@@ -69,6 +69,7 @@ import setup_api
 import page_plan
 import db_scan
 import schema_watch
+import audit_guides
 import shop_db                       # after setup_api, which puts dashboard/ (the connectors package) on the path
 
 ROOT = Path(__file__).resolve().parent
@@ -4820,7 +4821,7 @@ ROUTE_ACTIONS = [
     ("GET", r"/api/setup/(state|templates|log-status|events|versions|rescan)", "setup:Read"),
     ("POST", r"/api/setup/rescan(/confirm)?", "setup:Write"),
     ("POST", r"/api/setup/(test-db|discover|activate|dry-run|apply|rollback)", "setup:Write"),
-    ("POST", r"/api/setup/paths", "setup:Read"),
+    ("POST", r"/api/setup/(paths|audit-guide)", "setup:Read"),
     ("PUT", r"/api/setup/draft", "setup:Write"),
 ]
 
@@ -4901,6 +4902,26 @@ def setup_events():
     return {"events": [{"id": k, "text": v.get("text", ""), "example": v.get("example", ""), "name": named.get(k, ""),
                         "detectors": [d["id"] for d in core.get("detectors") or [] if d.get("event") == k]}
                        for k, v in (core.get("events") or {}).items()]}
+
+
+def setup_audit_guide(body):
+    """Wizard step 8 (Logs): the SQL and settings that turn on database activity logs for the personal-data tables
+    (audit_guides.py). Reads nothing from the client's database; table names must be in the last scan."""
+    body = body if isinstance(body, dict) else {}
+    tables = [str(t) for t in (body.get("tables") or [])][:audit_guides.MAX_TABLES + 1]
+    disc = _setup_json("discover.json")
+    if disc:
+        known = {t["name"] for t in disc.get("tables") or []}
+        unknown = [t for t in tables if t not in known]
+        if unknown:
+            raise setup_api.SetupError(f"not in the scanned database: {', '.join(unknown[:5])}")
+    db_kind = str(body.get("db_kind") or CLIENT["database"]["kind"])
+    choices = audit_guides.guides_for(db_kind)
+    kind = str(body.get("kind") or choices[0]["kind"])
+    try:
+        return {**audit_guides.guide(kind, tables), "choices": choices}
+    except audit_guides.GuideError as e:
+        raise setup_api.SetupError(str(e))
 
 
 def setup_paths(body):
@@ -5216,6 +5237,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, log_status(self.token()))
             if method == "POST" and p == "/api/setup/paths":
                 return self.send(200, setup_paths(self.body()))
+            if method == "POST" and p == "/api/setup/audit-guide":
+                return self.send(200, setup_audit_guide(self.body()))
             if method == "POST" and p == "/api/setup/dry-run":
                 return self.send(200, setup_dry_run(self.body(), self.token()))
             if method == "POST" and p == "/api/setup/test-db":

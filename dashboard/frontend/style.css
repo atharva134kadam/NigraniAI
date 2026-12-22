@@ -2429,3 +2429,11 @@ button.setup-step.active .setup-step-num{background:var(--primary-soft);border-c
 .btn:focus-visible,[data-theme] .btn:focus-visible,[data-theme] .btn.primary:focus-visible{box-shadow:var(--focus)}
 .setup-now{display:none;margin:8px 0 0;font-size:13px;color:var(--text-2)}
 .setup-progress{position:relative}
+
+/* Logs step: database activity setup guide */
+.guide-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:12px}
+.guide-steps p{margin:4px 0 6px}
+.guide-code{position:relative}
+.guide-code pre{white-space:pre;padding-right:72px}
+.guide-code [data-copy]{position:absolute;top:6px;right:6px}
+.guide-notes{margin:0;padding-left:18px;font-size:12.5px}
