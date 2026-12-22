@@ -43,6 +43,8 @@ const Consent = (() => {
     unknown_principal: { group: "Records", get short() { return `Unknown ${term("singular", { lower: true })}`; }, label: "Unknown data principal", name: "Processing not linked to a known data principal", sev: "medium", ref: "DPDP Act 2023 · s.8(1)", params: () => ({}), get desc() { return `Rows that can't be tied to a ${term("singular", { lower: true })} record.`; } },
     signup_gate: { group: "Consent", short: "Sign-up gate failed", label: "Mandatory acceptance at sign-up", name: "Account created after acceptance became mandatory, with no acceptance recorded", sev: "critical", ref: "DPDP Act 2023 · s.5, s.6", params: () => ({}), desc: "Accounts that signed up after the mandatory notice went live but have no acceptance on record: the sign-up gate failed or didn't save." },
     legacy_reacceptance: { group: "Consent", short: "Existing account", label: "Existing accounts to re-accept", name: "Existing accounts that haven't accepted the mandatory notice yet", sev: "low", ref: "DPDP Act 2023 · s.5(2)", params: () => ({}), desc: "Accounts created before acceptance became mandatory. Show them the notice at their next sign-in." },
+    child_guardian_consent: { group: "Consent", short: "Child, no parent consent", label: "Parent's consent for children", name: "Child's data processed without a parent's consent", sev: "critical", ref: "DPDP Act 2023 · s.9(1); DPDP Rules 2025 · Rule 10", params: () => ({ grace_seconds: 0 }), desc: "Processing for someone under 18 before a parent's or guardian's consent is recorded. Needs each person's age (set in Edit setup → Consent & rights)." },
+    child_tracking: { group: "Consent", short: "Tracking a child", label: "No tracking or ads for children", name: "Tracking or targeted ads for a child", sev: "critical", ref: "DPDP Act 2023 · s.9(3)", params: () => ({}), desc: "A purpose marked as tracking or ads used for someone under 18. A parent's consent does not allow it." },
     inventory_drift: { group: "Records", short: "Inventory drift", label: "Inventory drift", name: "Consent records differ from the declared inventory", sev: "medium", ref: "DPDP Act 2023 · s.5, s.8(1)", params: () => ({ tables: ["customers"] }), desc: "Database columns that differ from the declared inventory." },
   };
   const GROUPS = ["Consent", "Purpose", "Records"];
@@ -107,8 +109,10 @@ const Consent = (() => {
     for (const v of links) reqs.push(tableReq(v.table, [v.key, v.principal_column]));
     const sv = policy.signup?.via;
     reqs.push(sv?.table ? tableReq(sv.table, [sv.key, sv.time]) : Promise.resolve({ rows: [] }));
+    const gd = policy.children?.guardian;                // the parent's consent, when it is kept in its own table
+    reqs.push(gd?.table ? tableReq(gd.table, [gd.principal_column, gd.time]) : Promise.resolve({ rows: [] }));
     const [principals, ...rest0] = await Promise.all(reqs);
-    const signupRows = rest0.pop(), rest = rest0;
+    const guardianRes = rest0.pop(), signupRows = rest0.pop(), rest = rest0;
     const activities = {}, linked = {}, loadErrors = [];
     // A table that fails to load must never look "empty and compliant":
     // reuse its last good rows when we have them, and always say so.
@@ -120,8 +124,9 @@ const Consent = (() => {
     };
     policy.activities.forEach((a, i) => (activities[a.id] = settle(rest[i], C.data?.activities?.[a.id], a.name)));
     links.forEach((v, i) => { const k = `${v.table}.${v.key}`; linked[k] = settle(rest[policy.activities.length + i], C.data?.linked?.[k], `${v.table} (customer lookup)`); });
+    const guardians = gd?.table ? settle(guardianRes, C.data?.guardians, `${gd.table} (parents' consent)`) : { rows: [] };
     if (signupRows?.error) loadErrors.push({ label: `${sv.table} (sign-up dates)`, error: signupRows.error, stale: false });
-    return { principals: principals.rows, activities, linked, signups: signupRows?.rows || [], loadErrors };
+    return { principals: principals.rows, activities, linked, signups: signupRows?.rows || [], guardians, loadErrors };
   }
 
   /* ---------------- Engine ---------------- */
@@ -182,6 +187,36 @@ const Consent = (() => {
       const g = n ? sinceOf(n) : gateAt, t = ts(signups.get(id)?.at);
       if (isNaN(g)) return "n/a";
       return isNaN(t) ? "unknown" : t < g ? "before" : "after";
+    };
+
+    // Children (DPDP s.9): each person's age at the time of an event, and when a parent's consent was recorded.
+    const ch = policy.children?.age?.column ? policy.children : null, adultAge = Number(ch?.adult_age) || 18;
+    const YEAR = 31557600000, NOW = Date.now();
+    const yes = (v) => v === true || v === 1 || /^(true|t|yes|y|1)$/i.test(String(v ?? ""));
+    // true / false, or null when the age isn't recorded for this person
+    const childAt = (pr, at) => {
+      if (!ch || !pr) return null;
+      const v = pr[ch.age.column], t = isNaN(ts(at)) ? NOW : ts(at);
+      if (v === null || v === undefined || v === "") return null;
+      if (ch.age.kind === "minor") return yes(v);
+      if (ch.age.kind === "age") { const n = Number(v); return isNaN(n) ? null : n - Math.floor((NOW - t) / YEAR) < adultAge; }
+      // A date of birth arrives from the server as the date the person turns 18, or "adult" (18 before the DPDP Act).
+      if (v === "adult") return false;
+      const a = ts(v);
+      return isNaN(a) ? null : t < a;
+    };
+    const guardianFirst = new Map();
+    const gd = ch?.guardian || {};
+    if (gd.table) for (const r of data.guardians?.rows || []) {
+      const id = r[gd.principal_column], t = yes(r[gd.time]) ? -Infinity : ts(r[gd.time]);
+      if (id == null || isNaN(t)) continue;
+      const k = String(id);
+      if (!guardianFirst.has(k) || t < guardianFirst.get(k)) guardianFirst.set(k, t);
+    }
+    // When a parent's consent was recorded: a time, -Infinity (recorded, time unknown) or NaN (none)
+    const guardianAt = (id, pr) => {
+      if (gd.column) { const v = pr?.[gd.column]; return v === null || v === undefined || v === "" || v === false ? NaN : yes(v) ? -Infinity : ts(v); }
+      return guardianFirst.has(id) ? guardianFirst.get(id) : NaN;
     };
 
     for (const rule of policy.rules.filter((r) => r.enabled)) {
@@ -288,6 +323,27 @@ const Consent = (() => {
           }
           break;
         }
+        case "child_guardian_consent": {
+          if (!ch) break;
+          const grace = (Number(prm.grace_seconds) || 0) * 1000;
+          for (const e of events) {
+            const p = purposes.get(e.purpose), pr = principals.get(e.principal);
+            if (!p || p.legal_basis !== "consent" || !pr || childAt(pr, e.at) !== true) continue;
+            const g = guardianAt(e.principal, pr);
+            if (isNaN(g)) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, kind: "none", detail: `${where(e)} was processed for ${p.name} while this ${term("singular", { lower: true })} was under ${adultAge}, and no parent's or guardian's consent is recorded.` });
+            else if (!isNaN(ts(e.at)) && ts(e.at) < g - grace) add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, kind: "late", gapMs: g - ts(e.at), detail: `${where(e)} on ${ist(e.at)}, but the parent's consent was only recorded on ${ist(new Date(g))}.` });
+          }
+          break;
+        }
+        case "child_tracking": {
+          if (!ch) break;
+          for (const e of events) {
+            const p = purposes.get(e.purpose), pr = principals.get(e.principal);
+            if (!p || !(p.tracking ?? p.consent_type === "opt_in") || !pr || childAt(pr, e.at) !== true) continue;   // unmarked: opt-in purposes count
+            add(rule, { principal: e.principal, event: e, purpose: e.purpose, at: e.at, detail: `${where(e)} was used for ${p.name} (tracking or ads) while this ${term("singular", { lower: true })} was under ${adultAge}.` });
+          }
+          break;
+        }
         case "inventory_drift": {
           const tables = Array.isArray(prm.tables) ? prm.tables : String(prm.tables || "").split(",").map((s) => s.trim()).filter(Boolean);
           for (const t of tables) {
@@ -337,6 +393,7 @@ const Consent = (() => {
       return {
         id, valid, status, origin, signupAt: signup.at, signupHow: signup.how, activeAfter: !!activeAfter, notices, optIns,
         consentedAt: get(pr, "consented_at") || null, updatedAt: get(pr, "consent_updated_at") || null,
+        child: childAt(pr, null), guardianAt: ch && childAt(pr, null) ? (isNaN(guardianAt(id, pr)) ? null : guardianAt(id, pr)) : null,
         erasureAt: get(pr, "deletion_requested_at") || null, erasedAt: get(pr, "erased_at") || null,
         events: evStats.get(id)?.n || 0,
         lastAt: evStats.get(id)?.last || "",
@@ -434,6 +491,20 @@ const Consent = (() => {
           what: ids.length ? `They belong to ${singularLower} ${joinList(ids.map((i) => "#" + i))}, who has no ${singularLower} record.` : `These rows carry no ${singularLower} id, so their consent cannot be checked.`,
           why: `Without a ${singularLower} record, there is no way to show which consent or notice covered this processing.`,
           fix: [`Find the missing ${singularLower} record, or remove the orphaned rows.`, `Make sure every new row stores the ${singularLower} id.`] };
+      }
+      case "child_guardian_consent": {
+        const late = items.filter((f) => f.kind === "late").length;
+        return { ...base, title: `${who} under 18 ${k === 1 ? "was" : "were"} processed without a parent's consent`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
+          what: late === n ? `Their ${joinList(acts)} came before the parent's or guardian's consent was recorded.` : `Their ${joinList(acts)} were processed with ${late ? "no parent's consent, or consent recorded only afterwards" : "no parent's or guardian's consent on record"}.`,
+          why: "Before processing a child's personal data, the DPDP Act requires the verifiable consent of a parent or lawful guardian (s.9(1)). Rule 10 says how to verify that the adult is who they say.",
+          fix: [`Stop processing for these ${pluralLower} until a parent's consent is recorded.`, "At sign-up, ask for the date of birth; for anyone under 18, get and verify a parent's consent before the account is used (Rule 10: an existing verified adult account, or a token from DigiLocker or a similar service).", "Educational institutions may process for educational activities and safety without it (Rule 12, Fourth Schedule): mark only those purposes as not needing consent."] };
+      }
+      case "child_tracking": {
+        const ps = [...new Set(items.map((f) => pol.purposes.find((x) => x.id === f.purpose)?.name).filter(Boolean))];
+        return { ...base, title: `${joinList(ps) || "Tracking or ads"} used for ${who} under 18`, impact: `${plural(k, singularLower, pluralLower)} · ${plural(n, "event")}`,
+          what: `${cap(joinList(acts))} for a purpose marked as tracking or ads reached children.`,
+          why: "The DPDP Act forbids tracking, behavioural monitoring and targeted advertising directed at children (s.9(3)). A parent's consent doesn't make it allowed.",
+          fix: [`Leave out everyone under 18 from ${joinList(ps) || "these purposes"}: filter on the date of birth in the sending or tracking job.`, "If the purpose isn't tracking or ads, untick it as tracking in Edit setup → Consent & rights."] };
       }
       case "inventory_drift": {
         const tables = [...new Set(items.map((f) => f.table))];
@@ -542,7 +613,7 @@ const Consent = (() => {
       </section>`;
   }
   function passLabel(r) {
-    return { opt_in_required: `Opt-in purposes only reach ${term("plural", {lower: true})} who opted in`, after_erasure: "No processing after an erasure request", undeclared_purpose: "Every event has a declared purpose", before_consent: "No processing before consent", notice_required: `Every ${term("singular", {lower: true})} accepted the notice`, notice_outdated: "Everyone is on the current notice", unknown_principal: "Every event belongs to a known " + term("singular", {lower: true}), inventory_drift: "Consent records match the declared inventory", signup_gate: "Every account created since go-live accepted at sign-up", legacy_reacceptance: "Every existing account has accepted" }[r.type] || r.name;
+    return { opt_in_required: `Opt-in purposes only reach ${term("plural", {lower: true})} who opted in`, after_erasure: "No processing after an erasure request", undeclared_purpose: "Every event has a declared purpose", before_consent: "No processing before consent", notice_required: `Every ${term("singular", {lower: true})} accepted the notice`, notice_outdated: "Everyone is on the current notice", unknown_principal: "Every event belongs to a known " + term("singular", {lower: true}), inventory_drift: "Consent records match the declared inventory", child_guardian_consent: `Every ${term("singular", {lower: true})} under 18 has a parent's consent first`, child_tracking: "No tracking or ads reach children", signup_gate: "Every account created since go-live accepted at sign-up", legacy_reacceptance: "Every existing account has accepted" }[r.type] || r.name;
   }
 
   /* ---------------- Customers ---------------- */
@@ -630,7 +701,7 @@ const Consent = (() => {
         <thead><tr><th>${term("singular")}</th><th>Consent</th><th>Account</th>${P().notices.map((n) => `<th>${esc(n.name)}</th>`).join("")}${optIn ? `<th>${esc(optIn.name)}</th>` : ""}<th class="num">Issues</th><th>Last activity (IST)</th></tr></thead>
         <tbody>${page.length ? page.map((c) => `
           <tr data-cust="${esc(c.id)}">
-            <td><button class="link strong" data-cust="${esc(c.id)}">${term("singular")} #${esc(c.id)}</button></td>
+            <td><button class="link strong" data-cust="${esc(c.id)}">${term("singular")} #${esc(c.id)}</button>${c.child ? ` <span class="cp-tag" title="Under 18: needs a parent's consent (DPDP s.9)${c.guardianAt === null ? "; none recorded" : ""}">Child</span>` : ""}</td>
             <td><span class="cp-status ${STATUS[c.status][1]}" title="${esc(STATUS[c.status][2])}">${STATUS[c.status][0]}</span></td>
             <td class="nowrap">${originCell(c)}</td>
             ${P().notices.map((n) => `<td>${notice(c, n)}</td>`).join("")}

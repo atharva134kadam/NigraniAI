@@ -293,6 +293,7 @@ def starting_rules(draft: dict, template: dict, tdir: Path, discovered: dict | N
     and the admin kept its answers and the template's purposes and retention; otherwise built from the template."""
     ref = load_reference(tdir) if tdir else None
     if ref and discovered and not reference_missing(ref, discovered) \
+            and (draft.get("children") or {}) == {k: v for k, v in (ref["docs"]["policy"].get("children") or {}).items() if k != "adult_age"} \
             and _same_entity_map(draft["entity_map"], ref["entity_map"], draft["client"]["principal_label"]["singular"]) \
             and all((draft.get("consent") or {}).get(k) == v for k, v in ref["consent"].items()) \
             and _same_rules((draft.get("policy") or {}).get("purposes"), template["purposes"], ("id", "name", "legal_basis", "consent_type")) \
@@ -364,9 +365,52 @@ def normalise_draft(body: dict) -> dict:
             "client": client, "entity_map": em,
             "events": {str(k): str(v or "").strip() for k, v in events.items()}, "consent": {**consent, **(body.get("consent") or {})},
             "policy": body.get("policy") or {}, "retention": body.get("retention") or {},
+            "children": children_settings(body.get("children")),
             "log_mapping": {**({"_about": extra.pop("_about")} if "_about" in extra else {}),
                             "fields": lm.get("fields") or {}, "defaults": lm.get("defaults") or {},
                             "level_map": lm.get("level_map") or {}, **extra}}
+
+
+AGE_KINDS = ("dob", "age", "minor")
+ADULT_AGE = 18                                             # DPDP Act s.2(f): a child is under 18
+
+
+def children_settings(raw) -> dict:
+    """The wizard's Children section (DPDP s.9): how each person's age is known and where a parent's or
+    guardian's consent is recorded. {} when not set up. Column names only; check_draft checks them.
+      age:      {"column", "kind": "dob" (date of birth) | "age" (years) | "minor" (true for under 18)}
+      guardian: {"column"} on the person's table, or {"table", "principal_column", "time"} in a linked table"""
+    if not isinstance(raw, dict) or not isinstance(raw.get("age"), dict) or not raw["age"].get("column"):
+        return {}
+    age = raw["age"]
+    out = {"age": {"column": str(age["column"]), "kind": age.get("kind") if age.get("kind") in AGE_KINDS else "dob"}}
+    g = raw.get("guardian") if isinstance(raw.get("guardian"), dict) else {}
+    if g.get("table") and g.get("principal_column") and g.get("time"):
+        out["guardian"] = {k: str(g[k]) for k in ("table", "principal_column", "time")}
+    elif g.get("column"):
+        out["guardian"] = {"column": str(g["column"])}
+    return out
+
+
+def children_refs(draft: dict) -> list:
+    """The (table, column) pairs the Children section reads."""
+    ch = draft.get("children") or {}
+    if not ch:
+        return []
+    first = entity_view(draft)["people"][0]["table"]
+    g = ch.get("guardian") or {}
+    return [(first, ch["age"]["column"])] + ([(first, g["column"])] if g.get("column") else
+                                             [(g["table"], g["principal_column"]), (g["table"], g["time"])] if g else [])
+
+
+# Consent rules for children (DPDP s.9), added to a client's policy when its setup knows ages.
+CHILD_RULES = [
+    {"id": "R9", "type": "child_guardian_consent", "name": "Child's data processed without a parent's consent",
+     "severity": "critical", "enabled": True, "dpdp_ref": "DPDP Act 2023 · s.9(1); DPDP Rules 2025 · Rule 10",
+     "params": {"grace_seconds": 0}},
+    {"id": "R10", "type": "child_tracking", "name": "Tracking or targeted ads for a child",
+     "severity": "critical", "enabled": True, "dpdp_ref": "DPDP Act 2023 · s.9(3)", "params": {}},
+]
 
 
 def is_v2(em: dict) -> bool:
@@ -408,7 +452,7 @@ def check_draft(draft: dict, templates: list[dict], discovered: dict | None) -> 
         problems.append(f"template {draft['client']['template']!r} does not exist")
     if discovered and loaded:
         cols = {t["name"]: {c["name"] for c in t["columns"]} for t in discovered.get("tables", [])}
-        refs = entity_refs(entity_view(draft), draft.get("consent") or {})
+        refs = entity_refs(entity_view(draft), draft.get("consent") or {}) + children_refs(draft)
         for table, col in refs:
             if not table or not col:
                 continue
@@ -611,7 +655,8 @@ def build_rule_sets(draft: dict, template: dict, discovered: dict | None, core: 
         purposes.append({"id": pid, "name": pu.get("name") or pid, "description": pu.get("description") or "",
                          "legal_basis": pu.get("legal_basis") or "consent", "consent_type": pu.get("consent_type") or "notice",
                          "consent_field": "marketing" if pu.get("consent_type") == "opt_in" and er.get("marketing_column") else "",
-                         "data_categories": list(pu.get("data_categories") or [])})
+                         "data_categories": list(pu.get("data_categories") or []),
+                         **({"tracking": bool(pu.get("tracking", pu.get("consent_type") == "opt_in"))} if draft.get("children") else {})})
     pids = [x["id"] for x in purposes]
 
     def purpose_for(table):
@@ -645,10 +690,14 @@ def build_rule_sets(draft: dict, template: dict, discovered: dict | None, core: 
         if "tables" in params:
             params["tables"] = [p["table"]]
         rules.append(r)
+    children = draft.get("children") or {}
+    if children:                                          # R9-R10: only when each person's age is known
+        rules += copy.deepcopy(CHILD_RULES)
     inventory = {p["table"]: [col["name"] for t in (discovered or {}).get("tables", []) if t["name"] == p["table"] for col in t["columns"]]}
     policy = {"name": f"{c['name']} consent & purpose policy", "source": f"Setup wizard, {template['name']} template, {now_iso()[:10]}",
               "purposes": purposes, "activities": activities, "principal": {"table": p["table"], "id_column": p["id"]},
-              "field_map": field_map, "notices": notices, "inventory": inventory, "rules": rules}
+              "field_map": field_map, "notices": notices, "inventory": inventory, "rules": rules,
+              **({"children": {**copy.deepcopy(children), "adult_age": ADULT_AGE}} if children else {})}
 
     # retention: the template's rules on the tables they match; legal minimums are locked by the baseline
     ret_rules = []
@@ -867,7 +916,7 @@ def write_folder(d: Path, files: dict, templates_root: Path) -> None:
             f.unlink()
 
 
-def edited_files(current: dict, draft: dict, floor_breach: dict) -> dict:
+def edited_files(current: dict, draft: dict, floor_breach: dict, floor_policy: dict | None = None) -> dict:
     """The client folder after an edit: client.json, entity-map.json and log-mapping.json from the draft (the
     client id, template and database settings can't change), and the client's own locked breach floor with the
     event names the draft gives (the start-up baseline check then puts them into the live breach rules)."""
@@ -880,6 +929,17 @@ def edited_files(current: dict, draft: dict, floor_breach: dict) -> dict:
     em = draft["entity_map"]
     out["entity-map.json"] = {**em, "config_version": 2 if is_v2(em) else 1}
     out["log-mapping.json"] = {"config_version": 1, **{k: v for k, v in draft["log_mapping"].items() if k != "config_version"}}
+    pol = current.get("default_policy.json") or floor_policy
+    if pol:                                                # the children's check (s.9): its columns, and R9-R10 once set up
+        ch, new_pol = draft.get("children") or {}, copy.deepcopy(pol)
+        if ch:
+            new_pol["children"] = {**copy.deepcopy(ch), "adult_age": ADULT_AGE}
+            have = {r.get("id") for r in new_pol.get("rules") or []}
+            new_pol["rules"] = (new_pol.get("rules") or []) + [copy.deepcopy(r) for r in CHILD_RULES if r["id"] not in have]
+        else:
+            new_pol.pop("children", None)
+        if new_pol != pol:
+            out["default_policy.json"] = new_pol
     names = {k: v for k, v in (draft.get("events") or {}).items() if v}
     if names:
         breach = name_events(copy.deepcopy(current.get("default_breach.json") or floor_breach), names, keep_unnamed=True)

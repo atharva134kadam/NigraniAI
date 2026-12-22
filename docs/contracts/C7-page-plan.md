@@ -23,6 +23,9 @@ Example: [examples/page-plan.hotel.json](examples/page-plan.hotel.json).
 - **The nightly re-scan** (`schema_watch.py`) adds facts too. Each open change limits the pages it affects with
   the part `schema_change` (fix step `scan`). The plan worked out after a re-scan has the trigger `nightly`.
   Unavailable pages and the always-full ones stay as they are. See C8, "The nightly re-scan".
+- **Children (DPDP s.9):** when the last scan marked children's data but the setup names no age column, the
+  consent page is `limited` with the part `children` (fix step `consent`): the parent's consent check (R9) and
+  the no-tracking check (R10) can't run without each person's age.
 - **Which logs count:** NigraniAI's shared Supabase log tables have no client column, so they count only for a
   client whose `client.json` says `"logs": {"source": "guardrail_tables"}` (ShopSmart). A client using the log
   service (`log_service`) counts only its own lines in ClickHouse. Until those arrive, `app_logs` is `waiting`
@@ -72,7 +75,7 @@ Page ids are the dashboard's views: `dashboard`, `telemetry`, `consent`, `datama
   `consent_mapping`, `erasure_columns`, `retention_rules`, `app_logs`, `db_logs`, `db_activity`,
   `history` (not enough log history yet) and `event_mapping`.
 - **`off[]` item:** `{"part", "text", "fix_step"}`, where `part` is a short id the page uses to hide that part
-  (`erasure_tracking`, `who_reads`).
+  (`erasure_tracking`, `who_reads`, `children`, `schema_change`).
 - **`fix_step`:** the wizard / Edit setup step to send the admin to: `company`, `connect`, `scan`, `people`,
   `links`, `consent`, `retention`, `logs` or `pages`.
 

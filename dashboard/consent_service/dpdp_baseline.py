@@ -5,7 +5,8 @@ business on top (tables, purposes, notices, contact person, response steps) and 
 stricter, but never weaker:
 
 * consent rules R1-R8 (DPDP Act s.5, s.6, s.8, s.12; Rules 2025 Rule 3) stay on, keep their legal
-  reference, and their severity can only go up; grace periods have a ceiling;
+  reference, and their severity can only go up; grace periods have a ceiling. R9-R10 (children, s.9)
+  are locked the same way in copies that start with them, and their age column can't be removed;
 * retention rules E1, L1-L3, I1 (and any other legal minimum in the starting schedule) stay on; legal minimums can only grow; the inactivity period can only
   shrink and the warning before erasure is at least 48 hours (Rule 8(2));
 * breach detectors D1-D7 stay on with their conditions fixed; thresholds can only go down (more
@@ -28,6 +29,7 @@ BASELINE_VERSION = "DPDP Act 2023 · DPDP Rules 2025 · CERT-In Directions 2022"
 POLICY_RULES = {          # id -> extra limits (grace ceilings in seconds)
     "R1": {}, "R2": {"grace_max": 600}, "R3": {}, "R4": {}, "R5": {},
     "R6": {"grace_max": 30 * 86400}, "R7": {}, "R8": {},
+    "R9": {}, "R10": {},  # children (s.9): only in copies whose setup knows ages; locked once there
 }
 POLICY_FIXED = ("type", "name", "dpdp_ref")
 
@@ -112,6 +114,14 @@ def _check_policy(doc, base, out):
             out.append(f"Consent rule {rid}: the grace period can be at most {gmax:,} seconds.")
             p["grace_seconds"] = gmax
     doc["rules"] = rules
+    bch = base.get("children") or {}
+    if bch.get("age"):
+        if not ((doc.get("children") or {}).get("age") or {}).get("column"):
+            out.append("The children's check (s.9) needs to know each person's age: the age column cannot be removed.")
+            doc["children"] = copy.deepcopy(bch)
+        elif doc["children"] != bch:                           # changed in Edit setup: the live check follows it
+            out.append("The children's check (s.9) now reads the columns set in Edit setup.")
+            doc["children"] = copy.deepcopy(bch)
 
 
 def _check_retention(doc, base, out):
