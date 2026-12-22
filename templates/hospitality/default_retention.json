@@ -1,0 +1,100 @@
+{
+  "name": "Hotel retention schedule",
+  "source": "Hospitality template: the reference setup (hotel demo database)",
+  "marketing_column": "",
+  "due_soon_days": 30,
+  "rules": [
+    {
+      "id": "E1",
+      "type": "erasure",
+      "enabled": true,
+      "name": "Erase data after an erasure request",
+      "keep": {
+        "n": 30,
+        "unit": "days"
+      },
+      "basis": "Erase once asked, except records a law requires keeping (tax records and the guest register below).",
+      "ref": "DPDP Act s.12(3)",
+      "steps": [
+        "replace_email",
+        "remove_phone"
+      ]
+    },
+    {
+      "id": "L1",
+      "type": "legal_minimum",
+      "enabled": true,
+      "name": "Bookings, payments and tax invoices",
+      "keep": {
+        "n": 72,
+        "unit": "months"
+      },
+      "basis": "Accounts, including the bookings and payments behind each tax invoice, are kept for 72 months from the due date of the annual return for the year. Needs legal review before relying on it.",
+      "ref": "CGST Act 2017, s.36",
+      "source": "shop",
+      "table": "bookings",
+      "clock_column": "created_at",
+      "clock_label": "the record was created"
+    },
+    {
+      "id": "L1b",
+      "type": "legal_minimum",
+      "enabled": true,
+      "name": "Bookings, payments and tax invoices",
+      "keep": {
+        "n": 72,
+        "unit": "months"
+      },
+      "basis": "Accounts, including the bookings and payments behind each tax invoice, are kept for 72 months from the due date of the annual return for the year. Needs legal review before relying on it.",
+      "ref": "CGST Act 2017, s.36",
+      "source": "shop",
+      "table": "payments",
+      "clock_column": "created_at",
+      "clock_label": "the record was created"
+    },
+    {
+      "id": "G1",
+      "type": "legal_minimum",
+      "enabled": true,
+      "name": "Guest register and foreign guests' reports",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "basis": "Hotels report every foreign guest to the registration authority (Form C) and keep a register of guests; state police rules often set the register's period. One year is a placeholder: confirm it with a lawyer. Store ID numbers masked (e.g. the last 4 digits of an Aadhaar). Needs legal review before relying on it.",
+      "ref": "Immigration and Foreigners Act 2025, s.8 (Form C, earlier under the Registration of Foreigners Rules 1992)",
+      "source": "shop",
+      "table": "booking_guests",
+      "clock_column": "created_at",
+      "clock_label": "the record was created"
+    },
+    {
+      "id": "L3",
+      "type": "legal_minimum",
+      "enabled": true,
+      "name": "Logs of processing",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "basis": "Personal data, traffic data and logs of processing are kept for at least one year.",
+      "ref": "DPDP Rules 2025, Rule 8(3)",
+      "source": "guardrail",
+      "table": "activity_logs",
+      "clock_column": "logged_at",
+      "clock_label": "they were logged"
+    },
+    {
+      "id": "I1",
+      "type": "inactivity",
+      "enabled": true,
+      "name": "Inactive guest accounts",
+      "keep": {
+        "n": 3,
+        "unit": "years"
+      },
+      "basis": "Erase guest accounts after 3 years with no booking or sign-in, warning 48 hours before. The DPDP Rules require this of large e-commerce platforms (Third Schedule); for a hotel it is a sensible limit, not a legal one.",
+      "notice_hours": 48
+    }
+  ]
+}

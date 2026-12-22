@@ -1107,9 +1107,11 @@ Content-Type: application/x-ndjson</pre>
   // columns chosen on People win over the reference's.
   function applyReference(mergeFirst = false) {
     const ref = S.discover.reference, old = S.draft.entity_map, p0 = old.people[0];
-    const em = v1ToV2(ref.entity_map, singular());
-    if (mergeFirst && p0) em.people[0] = { ...em.people[0], ...p0, id: em.people[0].id, erasure: em.people[0].erasure };
-    const others = old.people.slice(1), ids = new Set(others.map((p) => p.id));
+    // A version 2 reference (several kinds of people, link paths: the hotel) is used as it is.
+    const v2 = ref.entity_map?.config_version === 2;
+    const em = v2 ? { ...EMPTY_EM(), ...JSON.parse(JSON.stringify(ref.entity_map)) } : v1ToV2(ref.entity_map, singular());
+    if (mergeFirst && p0) em.people[0] = { ...em.people[0], ...p0, id: em.people[0].id, ...(v2 ? { label: em.people[0].label } : {}), erasure: em.people[0].erasure };
+    const others = old.people.slice(1).filter((p) => !em.people.some((q) => q.table === p.table || q.id === p.id)), ids = new Set(others.map((p) => p.id));
     em.people.push(...others);
     for (const k of ["links", "session_tables", "activity"]) em[k].push(...old[k].filter((x) => ids.has(x.person)));
     em.personal_data = old.personal_data;
@@ -1120,7 +1122,7 @@ Content-Type: application/x-ndjson</pre>
     delete S.paths[em.people[0].id];
     S.linksSet.add(em.people[0].id);                                   // its links are chosen: other suggestions start unticked
   }
-  const refTable = () => S.discover?.reference?.match ? S.discover.reference.entity_map?.principal?.table : null;
+  const refTable = () => { const r = S.discover?.reference; return r?.match ? (r.entity_map?.principal?.table || r.entity_map?.people?.[0]?.table || null) : null; };
 
   // Consent and erasure columns of the main person, suggested from their names.
   function guessConsent() {

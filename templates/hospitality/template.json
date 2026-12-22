@@ -1,0 +1,208 @@
+{
+  "config_version": 1,
+  "id": "hospitality",
+  "name": "Hospitality",
+  "description": "Hotel, homestay or resort: guests, bookings, the people staying on each booking (often with ID documents), payments and reviews. Keep ID numbers masked and access narrow.",
+  "principal_label": {
+    "singular": "Guest",
+    "plural": "Guests"
+  },
+  "reference": {
+    "name": "Hotel demo (Supabase)",
+    "client_name": "Hotel",
+    "entity_map": "reference-entity-map.json"
+  },
+  "purposes": [
+    {
+      "id": "account",
+      "name": "Account",
+      "description": "Sign-in, profile and reviews",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact",
+        "customer content"
+      ]
+    },
+    {
+      "id": "booking",
+      "name": "Bookings and stays",
+      "description": "Reservations, check-in and check-out, special requests",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact",
+        "transaction",
+        "customer content"
+      ]
+    },
+    {
+      "id": "guest_register",
+      "name": "Guest register",
+      "description": "Details and ID documents of everyone staying, as the law requires hotels to record",
+      "legal_basis": "legitimate_use",
+      "consent_type": "notice",
+      "data_categories": [
+        "identity",
+        "contact",
+        "government ID"
+      ]
+    },
+    {
+      "id": "payment",
+      "name": "Payments",
+      "description": "Taking and refunding payments, tax invoices",
+      "legal_basis": "consent",
+      "consent_type": "notice",
+      "data_categories": [
+        "financial",
+        "transaction"
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers and news",
+      "description": "Offers, newsletters and loyalty messages, only with an opt-in",
+      "legal_basis": "consent",
+      "consent_type": "opt_in",
+      "data_categories": [
+        "contact"
+      ]
+    }
+  ],
+  "table_hints": [
+    {
+      "pattern": "booking_guests?$|(^|_)occupants?$|guest_register|form_c",
+      "purpose": "guest_register",
+      "on_erasure": "keep",
+      "hold": "G1",
+      "label": "Guests on the booking"
+    },
+    {
+      "pattern": "(^|_)bookings?$|reservations?$|stays?$|folios?$",
+      "purpose": "booking",
+      "on_erasure": "keep",
+      "hold": "L1",
+      "label": "Bookings",
+      "activity": true
+    },
+    {
+      "pattern": "payments?$|refunds?$|invoices?$|bills?$",
+      "purpose": "payment",
+      "on_erasure": "keep",
+      "hold": "L1",
+      "label": "Payments"
+    },
+    {
+      "pattern": "reviews?$|ratings?$|feedback$",
+      "purpose": "account",
+      "on_erasure": "report",
+      "label": "Reviews"
+    },
+    {
+      "pattern": "wishlists?$|favou?rites?$|saved_",
+      "purpose": "account",
+      "on_erasure": "delete",
+      "label": "Saved rooms"
+    },
+    {
+      "pattern": "newsletter|subscriptions?$|loyalty",
+      "purpose": "offers",
+      "on_erasure": "delete",
+      "label": "Subscriptions"
+    },
+    {
+      "pattern": "logins?$|sessions?$|refresh_tokens?$",
+      "purpose": "account",
+      "on_erasure": "delete",
+      "label": "Sign-ins"
+    }
+  ],
+  "retention": [
+    {
+      "id": "E1",
+      "name": "Erase data after an erasure request",
+      "type": "erasure",
+      "keep": {
+        "n": 30,
+        "unit": "days"
+      },
+      "legal": true,
+      "ref": "DPDP Act s.12(3)",
+      "basis": "Erase once asked, except records a law requires keeping (tax records and the guest register below).",
+      "needs_legal_review": false
+    },
+    {
+      "id": "L1",
+      "name": "Bookings, payments and tax invoices",
+      "type": "legal_minimum",
+      "table_pattern": "(^|_)bookings?$|reservations?$|stays?$|folios?$|payments?$|refunds?$|invoices?$|bills?$",
+      "keep": {
+        "n": 72,
+        "unit": "months"
+      },
+      "legal": true,
+      "ref": "CGST Act 2017, s.36",
+      "basis": "Accounts, including the bookings and payments behind each tax invoice, are kept for 72 months from the due date of the annual return for the year.",
+      "needs_legal_review": true
+    },
+    {
+      "id": "G1",
+      "name": "Guest register and foreign guests' reports",
+      "type": "legal_minimum",
+      "table_pattern": "booking_guests?$|(^|_)occupants?$|guest_register|form_c",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "Immigration and Foreigners Act 2025, s.8 (Form C, earlier under the Registration of Foreigners Rules 1992)",
+      "basis": "Hotels report every foreign guest to the registration authority (Form C) and keep a register of guests; state police rules often set the register's period. One year is a placeholder: confirm it with a lawyer. Store ID numbers masked (e.g. the last 4 digits of an Aadhaar).",
+      "needs_legal_review": true
+    },
+    {
+      "id": "L3",
+      "name": "Logs of processing",
+      "type": "legal_minimum",
+      "table_pattern": "^activity_logs$",
+      "keep": {
+        "n": 1,
+        "unit": "years"
+      },
+      "legal": true,
+      "ref": "DPDP Rules 2025, Rule 8(3)",
+      "basis": "Personal data, traffic data and logs of processing are kept for at least one year.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "A1",
+      "name": "Expired sign-in sessions",
+      "type": "age",
+      "table_pattern": "logins?$|sessions?$|refresh_tokens?$",
+      "keep": {
+        "n": 1,
+        "unit": "days"
+      },
+      "action": "delete",
+      "legal": false,
+      "basis": "A session has no use once it expires.",
+      "needs_legal_review": false
+    },
+    {
+      "id": "I1",
+      "name": "Inactive guest accounts",
+      "type": "inactivity",
+      "keep": {
+        "n": 3,
+        "unit": "years"
+      },
+      "notice_hours": 48,
+      "legal": false,
+      "basis": "Erase guest accounts after 3 years with no booking or sign-in, warning 48 hours before. The DPDP Rules require this of large e-commerce platforms (Third Schedule); for a hotel it is a sensible limit, not a legal one.",
+      "needs_legal_review": false
+    }
+  ],
+  "extra_detectors": []
+}

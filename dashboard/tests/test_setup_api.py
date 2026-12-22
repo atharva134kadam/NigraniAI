@@ -518,6 +518,46 @@ class ReferenceSetup(unittest.TestCase):
         self.assertEqual((d["log_mapping"]["fields"], d["log_mapping"]["timezone"]), ({"url.path": "route"}, "UTC"))
 
 
+class HospitalityReference(unittest.TestCase):
+    """The hospitality template's reference setup (the hotel demo database, entity map version 2)."""
+
+    def setUp(self):
+        self.tdir = TEMPLATES / "hospitality"
+        self.tpl = json.loads((self.tdir / "template.json").read_text(encoding="utf-8"))
+        self.ref = sa.load_reference(self.tdir)
+        tables = {}
+        for t, c in sa.reference_needs(self.ref):
+            tables.setdefault(t, set()).add(c or "id")
+        self.discovered = {"tables": [{"name": t, "columns": [{"name": c, "type": "text"} for c in sorted(cs | {"id"})]} for t, cs in tables.items()]}
+        self.draft = {"client": {"name": "Hotel", "client_id": "hotel", "template": "hospitality",
+                                 "principal_label": {"singular": "Guest", "plural": "Guests"},
+                                 "database": {"kind": "supabase", "env_prefix": "HOTEL_"}, "logs": {"source": "log_service"}},
+                      "entity_map": copy.deepcopy(self.ref["entity_map"]), "consent": dict(self.ref["consent"]),
+                      "policy": {"purposes": copy.deepcopy(self.tpl["purposes"])}, "retention": {"rules": copy.deepcopy(self.tpl["retention"])}}
+
+    def test_the_hotel_tables_are_what_the_reference_uses(self):
+        self.assertEqual(sorted(t["name"] for t in self.discovered["tables"]),
+                         ["booking_guests", "bookings", "payments", "profiles", "reviews"])
+
+    def test_kept_answers_give_exactly_the_reference_rules(self):
+        self.assertEqual(sa.reference_missing(self.ref, self.discovered), [])
+        sets, src = sa.starting_rules(self.draft, self.tpl, self.tdir, self.discovered, CORE)
+        self.assertEqual(src, "reference")
+        for k in ("policy", "retention", "breach", "datamap"):
+            self.assertEqual(sets[k], json.loads((self.tdir / f"default_{k}.json").read_text(encoding="utf-8")), k)
+
+    def test_guest_register_is_held_not_erased(self):
+        link = next(x for x in self.ref["entity_map"]["links"] if x["path"][0]["table"] == "booking_guests")
+        self.assertEqual((link["on_erasure"], link.get("hold")), ("keep", "G1"))
+        g1 = next(r for r in self.tpl["retention"] if r["id"] == "G1")
+        self.assertTrue(g1["needs_legal_review"])
+
+    def test_a_shop_database_is_not_the_hotel(self):
+        shop = {"tables": [{"name": "customers", "columns": [{"name": "id", "type": "text"}]}]}
+        self.assertIn("table bookings", sa.reference_missing(self.ref, shop))
+        self.assertEqual(sa.starting_rules(self.draft, self.tpl, self.tdir, shop, CORE)[1], "template")
+
+
 HOST = os.getenv("CLINIC_HOST", "127.0.0.1")       # host.docker.internal when the tests run in a container
 
 
