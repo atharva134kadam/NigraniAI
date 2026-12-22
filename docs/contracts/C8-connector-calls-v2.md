@@ -10,6 +10,8 @@ C4 gave every connector the same basic calls: `test`, `schema`, `foreign_keys`, 
 - `linked`: the rows that belong to given people, following a C6 link path.
 - `count_linked`: how many such rows each person has.
 
+It also fixes the shape of the scan result the wizard gets (see "The scan result").
+
 They work the same on Supabase, PostgreSQL and MySQL. None of them can write, and none takes a table or column
 name that isn't checked against the database first.
 
@@ -144,6 +146,99 @@ Supabase's API keys can't be limited to reading. So the wizard recommends a data
   wizard shows it on Connect database.
 - **Tests:** `connectors/test_supabase_db.py`, against `test-apps/clinic/supabase_like.sql`, a PostgreSQL with
   each case.
+
+## The scan result
+
+The wizard's scan (step 3, `POST /api/setup/discover`) and the nightly re-scan use these calls to judge each
+column on three things:
+- its name;
+- its type;
+- a sample of up to 200 values, read with one `select(table, "*", limit=200)` per table.
+
+The values are checked in memory with the data map's validators and then dropped. These are the validators:
+- the Aadhaar Verhoeff check;
+- the PAN holder letter;
+- the Indian mobile format;
+- the email format;
+- the card Luhn check;
+- the GSTIN check character;
+- the age and gender checks.
+
+Only counts and evidence text are kept. Code: `dashboard/consent_service/db_scan.py`. Send `"sample": false`
+to judge by names only.
+
+```json
+{
+  "tables": [{"name": "patients", "columns": [...], "personal": true, "about_people": true,
+              "rows": 300, "rows_exact": true, "sampled": 200}],
+  "personal_columns": [
+    {"table": "patients", "column": "aadhaar_number", "kind": "government_id", "label": "Aadhaar number",
+     "category": "government_id", "confidence": 95, "verdict": "confirmed", "sampled": 200,
+     "evidence": ["80% of 200 sampled values match: aadhaar number (Verhoeff check)"]},
+    {"table": "patients", "column": "date_of_birth", "kind": "birth_date", "category": "children", ...},
+    {"table": "patients", "column": "consented_at", "kind": "consent", "confidence": 80}
+  ],
+  "not_personal": [{"table": "rooms", "column": "name", "why": "a name in a table that isn't about people (rooms, products): not a person's name"}],
+  "foreign_keys": [...],
+  "principal_candidates": [{"table": "patients", "score": 14.5,
+                            "reason": "Has email, phone, a sign-in link, an ID number and names; 5 other tables point to it"}],
+  "scan": {"version": 2, "values_sampled": true, "sample_size": 200, "tables_unreadable": []}
+}
+```
+
+**`category`** uses the C6 categories, so the wizard can store it as it is:
+
+| Category | What goes in it |
+|---|---|
+| `name` | People's names |
+| `contact` | Email, phone, address, PIN code |
+| `government_id` | Aadhaar, PAN, passport, voter ID |
+| `financial` | Card, bank account, UPI, IFSC, GSTIN |
+| `health` | Health data |
+| `children` | A parent's or guardian's details, or a birth date or age column where a sampled person is under 18 |
+| `location` | IP address, coordinates |
+| `free_text` | Notes, comments, reasons |
+| `other` | Birth date, age, gender |
+
+**Tables come in three kinds:**
+- **About people:** an email, phone, ID number, birth date or gender was found in it, or its name says people
+  (`patients`, `guests`, `staff`).
+- **Linked:** it points at a person, directly or through other tables (bookings → guests).
+- **Neither:** rooms, products, amenities.
+
+**What the table kind changes:**
+- A bare `name` column counts as a person's name only in a table about people.
+- A name column with a person word in it (`reviewer_name`, `ship_full_name`) also counts in a linked table.
+- Free text counts only in tables about people or linked to them.
+- Text in a medical table linked to a person (`lab_results`, `prescriptions`) is health data.
+
+**The people ranking** puts the likely main people table first:
+
+| Signal | Points |
+|---|---|
+| An email column | 3 |
+| A phone column | 3 |
+| A sign-in link | 4 |
+| An ID number | 1 |
+| Names | 1 |
+| Each table pointing at it | 0.5, up to 6 tables |
+
+A sign-in link is one of these:
+- an `auth_user_id` column;
+- a `user_id` pointing at it;
+- a login or session table pointing at it;
+- a password column.
+
+**Never in the result:** any sampled value. The tests check that no sampled value reaches the result or the
+saved `discover.json`.
+
+**Tests:** `consent_service/test_db_scan.py` (no database needed), and the live checks in
+`tests/test_setup_api.py` (`SETUP_TEST_DB=1`).
+
+**Measured, read-only:**
+- clinic PostgreSQL, 9 tables (one has 1M rows): 0.7 s;
+- clinic MySQL: 0.45 s;
+- ShopSmart's Supabase, 17 tables through the API: 5.4 s.
 
 ## What is not in C8
 

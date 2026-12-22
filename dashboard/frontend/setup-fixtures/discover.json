@@ -1,39 +1,607 @@
 {
-  "tables": [
-    { "name": "patients", "columns": [ { "name": "id", "type": "integer" }, { "name": "full_name", "type": "text" }, { "name": "email", "type": "text" }, { "name": "mobile", "type": "text" }, { "name": "date_of_birth", "type": "date" }, { "name": "gender", "type": "text" }, { "name": "address_line", "type": "text" }, { "name": "city", "type": "text" }, { "name": "pincode", "type": "text" }, { "name": "aadhaar_number", "type": "text" }, { "name": "privacy_notice_version", "type": "text" }, { "name": "consented_at", "type": "timestamptz" }, { "name": "sms_reminders_opt_in", "type": "boolean" }, { "name": "deletion_requested_at", "type": "timestamptz" }, { "name": "erased_at", "type": "timestamptz" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
-    { "name": "patient_logins", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "created_at", "type": "timestamptz" }, { "name": "expires_at", "type": "timestamptz" }, { "name": "revoked", "type": "boolean" } ], "personal": true },
-    { "name": "appointments", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "doctor_id", "type": "integer" }, { "name": "slot_at", "type": "timestamptz" }, { "name": "reason", "type": "text" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
-    { "name": "prescriptions", "columns": [ { "name": "id", "type": "integer" }, { "name": "appointment_id", "type": "integer" }, { "name": "medicine", "type": "text" }, { "name": "dosage", "type": "text" }, { "name": "notes", "type": "text" } ], "personal": true },
-    { "name": "lab_results", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "test_name", "type": "text" }, { "name": "result_text", "type": "text" }, { "name": "created_at", "type": "timestamptz" } ], "personal": true },
-    { "name": "invoices", "columns": [ { "name": "id", "type": "integer" }, { "name": "patient_id", "type": "integer" }, { "name": "amount_inr", "type": "numeric" }, { "name": "gstin", "type": "text" }, { "name": "paid_at", "type": "timestamptz" } ], "personal": true },
-    { "name": "doctors", "columns": [ { "name": "id", "type": "integer" }, { "name": "name", "type": "text" }, { "name": "speciality", "type": "text" } ], "personal": false },
-    { "name": "clinic_staff", "columns": [ { "name": "id", "type": "integer" }, { "name": "name", "type": "text" }, { "name": "role", "type": "text" } ], "personal": false }
-  ],
-  "personal_columns": [
-    { "table": "patients", "column": "full_name", "kind": "name", "confidence": 95 },
-    { "table": "patients", "column": "email", "kind": "email", "confidence": 100 },
-    { "table": "patients", "column": "mobile", "kind": "phone", "confidence": 100 },
-    { "table": "patients", "column": "date_of_birth", "kind": "birth_date", "confidence": 100 },
-    { "table": "patients", "column": "address_line", "kind": "address", "confidence": 90 },
-    { "table": "patients", "column": "city", "kind": "address", "confidence": 90 },
-    { "table": "patients", "column": "pincode", "kind": "pincode", "confidence": 100 },
-    { "table": "patients", "column": "aadhaar_number", "kind": "government_id", "confidence": 100 },
-    { "table": "patients", "column": "privacy_notice_version", "kind": "consent", "confidence": 80 },
-    { "table": "patients", "column": "consented_at", "kind": "consent", "confidence": 95 },
-    { "table": "patients", "column": "sms_reminders_opt_in", "kind": "consent", "confidence": 90 },
-    { "table": "patients", "column": "deletion_requested_at", "kind": "erasure", "confidence": 95 },
-    { "table": "patients", "column": "erased_at", "kind": "erasure", "confidence": 95 }
-  ],
-  "foreign_keys": [
-    { "table": "patient_logins", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
-    { "table": "appointments", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
-    { "table": "appointments", "column": "doctor_id", "ref_table": "doctors", "ref_column": "id" },
-    { "table": "prescriptions", "column": "appointment_id", "ref_table": "appointments", "ref_column": "id" },
-    { "table": "lab_results", "column": "patient_id", "ref_table": "patients", "ref_column": "id" },
-    { "table": "invoices", "column": "patient_id", "ref_table": "patients", "ref_column": "id" }
-  ],
-  "principal_candidates": [
-    { "table": "patients", "reason": "Has personal columns (name, email, phone, DOB, Aadhaar) and is referenced by 5 other tables" },
-    { "table": "patient_logins", "reason": "Has auth link columns but fewer personal columns" }
-  ]
+ "tables": [
+  {
+   "name": "appointments",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "patient_id",
+     "type": "integer"
+    },
+    {
+     "name": "doctor_id",
+     "type": "integer"
+    },
+    {
+     "name": "slot_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "reason",
+     "type": "text"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone"
+    }
+   ],
+   "personal": true,
+   "about_people": false,
+   "rows": 200,
+   "rows_exact": true,
+   "sampled": 200
+  },
+  {
+   "name": "clinic_staff",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "staff_name",
+     "type": "character varying"
+    },
+    {
+     "name": "role",
+     "type": "character varying"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone"
+    }
+   ],
+   "personal": true,
+   "about_people": true,
+   "rows": 0,
+   "rows_exact": true,
+   "sampled": 0
+  },
+  {
+   "name": "doctors",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "name",
+     "type": "character varying"
+    },
+    {
+     "name": "speciality",
+     "type": "character varying"
+    }
+   ],
+   "personal": true,
+   "about_people": true,
+   "rows": 10,
+   "rows_exact": true,
+   "sampled": 10
+  },
+  {
+   "name": "invoices",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "patient_id",
+     "type": "integer"
+    },
+    {
+     "name": "amount_inr",
+     "type": "numeric"
+    },
+    {
+     "name": "gstin",
+     "type": "character varying"
+    },
+    {
+     "name": "paid_at",
+     "type": "timestamp with time zone"
+    }
+   ],
+   "personal": true,
+   "about_people": false,
+   "rows": 80,
+   "rows_exact": true,
+   "sampled": 80
+  },
+  {
+   "name": "lab_results",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "patient_id",
+     "type": "integer"
+    },
+    {
+     "name": "test_name",
+     "type": "character varying"
+    },
+    {
+     "name": "result_text",
+     "type": "text"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone"
+    }
+   ],
+   "personal": true,
+   "about_people": false,
+   "rows": 100,
+   "rows_exact": true,
+   "sampled": 100
+  },
+  {
+   "name": "patient_logins",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "patient_id",
+     "type": "integer"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "expires_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "revoked",
+     "type": "boolean"
+    }
+   ],
+   "personal": true,
+   "about_people": false,
+   "rows": 0,
+   "rows_exact": true,
+   "sampled": 0
+  },
+  {
+   "name": "patients",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "full_name",
+     "type": "character varying"
+    },
+    {
+     "name": "email",
+     "type": "character varying"
+    },
+    {
+     "name": "mobile",
+     "type": "character varying"
+    },
+    {
+     "name": "date_of_birth",
+     "type": "date"
+    },
+    {
+     "name": "gender",
+     "type": "character varying"
+    },
+    {
+     "name": "address_line",
+     "type": "character varying"
+    },
+    {
+     "name": "city",
+     "type": "character varying"
+    },
+    {
+     "name": "pincode",
+     "type": "character varying"
+    },
+    {
+     "name": "aadhaar_number",
+     "type": "character varying"
+    },
+    {
+     "name": "privacy_notice_version",
+     "type": "character varying"
+    },
+    {
+     "name": "consented_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "sms_reminders_opt_in",
+     "type": "boolean"
+    },
+    {
+     "name": "deletion_requested_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "erased_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone"
+    },
+    {
+     "name": "last_activity",
+     "type": "date"
+    }
+   ],
+   "personal": true,
+   "about_people": true,
+   "rows": 300,
+   "rows_exact": true,
+   "sampled": 200
+  },
+  {
+   "name": "prescriptions",
+   "columns": [
+    {
+     "name": "id",
+     "type": "integer"
+    },
+    {
+     "name": "appointment_id",
+     "type": "integer"
+    },
+    {
+     "name": "medicine",
+     "type": "character varying"
+    },
+    {
+     "name": "dosage",
+     "type": "character varying"
+    },
+    {
+     "name": "notes",
+     "type": "text"
+    }
+   ],
+   "personal": true,
+   "about_people": false,
+   "rows": 150,
+   "rows_exact": true,
+   "sampled": 150
+  }
+ ],
+ "personal_columns": [
+  {
+   "table": "appointments",
+   "column": "reason",
+   "kind": "free_text",
+   "label": "Free text",
+   "category": "free_text",
+   "confidence": 66,
+   "verdict": "likely",
+   "evidence": [
+    "free text written by or about a person"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "clinic_staff",
+   "column": "staff_name",
+   "kind": "name",
+   "label": "Person's name",
+   "category": "name",
+   "confidence": 68,
+   "verdict": "likely",
+   "evidence": [
+    "named like person's name in a table about people; no values yet to check"
+   ],
+   "sampled": 0
+  },
+  {
+   "table": "doctors",
+   "column": "name",
+   "kind": "name",
+   "label": "Person's name",
+   "category": "name",
+   "confidence": 60,
+   "verdict": "possible",
+   "evidence": [
+    "named like a person's name in a table about people"
+   ],
+   "sampled": 10
+  },
+  {
+   "table": "lab_results",
+   "column": "result_text",
+   "kind": "health",
+   "label": "Health data",
+   "category": "health",
+   "confidence": 80,
+   "verdict": "likely",
+   "evidence": [
+    "text in a medical table that points at a person"
+   ],
+   "sampled": 100
+  },
+  {
+   "table": "lab_results",
+   "column": "test_name",
+   "kind": "health",
+   "label": "Health data",
+   "category": "health",
+   "confidence": 80,
+   "verdict": "likely",
+   "evidence": [
+    "text in a medical table that points at a person"
+   ],
+   "sampled": 100
+  },
+  {
+   "table": "patients",
+   "column": "aadhaar_number",
+   "kind": "government_id",
+   "label": "Aadhaar number",
+   "category": "government_id",
+   "confidence": 95,
+   "verdict": "confirmed",
+   "evidence": [
+    "80% of 200 sampled values match: aadhaar number (Verhoeff check)"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "address_line",
+   "kind": "address",
+   "label": "Street address",
+   "category": "contact",
+   "confidence": 93,
+   "verdict": "confirmed",
+   "evidence": [
+    "73% of 200 sampled values match: street address"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "city",
+   "kind": "address",
+   "label": "City / state",
+   "category": "contact",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: city / state"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "consented_at",
+   "kind": "consent",
+   "confidence": 80
+  },
+  {
+   "table": "patients",
+   "column": "date_of_birth",
+   "kind": "birth_date",
+   "label": "Date of birth",
+   "category": "children",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: date of birth",
+    "8 of 200 sampled people are under 18: children's data, which needs a parent's verifiable consent"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "deletion_requested_at",
+   "kind": "erasure",
+   "confidence": 80
+  },
+  {
+   "table": "patients",
+   "column": "email",
+   "kind": "email",
+   "label": "Email address",
+   "category": "contact",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: email address"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "erased_at",
+   "kind": "erasure",
+   "confidence": 80
+  },
+  {
+   "table": "patients",
+   "column": "full_name",
+   "kind": "name",
+   "label": "Person's name",
+   "category": "name",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: person's name"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "gender",
+   "kind": "gender",
+   "label": "Gender",
+   "category": "other",
+   "confidence": 86,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values are gender values"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "mobile",
+   "kind": "phone",
+   "label": "Phone number",
+   "category": "contact",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: phone number (Indian mobile format)"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "pincode",
+   "kind": "pincode",
+   "label": "PIN code",
+   "category": "contact",
+   "confidence": 99,
+   "verdict": "confirmed",
+   "evidence": [
+    "100% of 200 sampled values match: pin code"
+   ],
+   "sampled": 200
+  },
+  {
+   "table": "patients",
+   "column": "privacy_notice_version",
+   "kind": "consent",
+   "confidence": 80
+  },
+  {
+   "table": "patients",
+   "column": "sms_reminders_opt_in",
+   "kind": "consent",
+   "confidence": 80
+  },
+  {
+   "table": "prescriptions",
+   "column": "dosage",
+   "kind": "health",
+   "label": "Health data",
+   "category": "health",
+   "confidence": 84,
+   "verdict": "likely",
+   "evidence": [
+    "named like health data about a person"
+   ],
+   "sampled": 150
+  },
+  {
+   "table": "prescriptions",
+   "column": "medicine",
+   "kind": "health",
+   "label": "Health data",
+   "category": "health",
+   "confidence": 84,
+   "verdict": "likely",
+   "evidence": [
+    "named like health data about a person"
+   ],
+   "sampled": 150
+  },
+  {
+   "table": "prescriptions",
+   "column": "notes",
+   "kind": "health",
+   "label": "Health data",
+   "category": "health",
+   "confidence": 80,
+   "verdict": "likely",
+   "evidence": [
+    "text in a medical table that points at a person",
+    "free text written by or about a person (66% are sentences)"
+   ],
+   "sampled": 150
+  }
+ ],
+ "not_personal": [
+  {
+   "table": "invoices",
+   "column": "gstin",
+   "why": "named like gstin, but none of 80 sampled values match"
+  }
+ ],
+ "foreign_keys": [
+  {
+   "table": "appointments",
+   "column": "doctor_id",
+   "ref_table": "doctors",
+   "ref_column": "id"
+  },
+  {
+   "table": "appointments",
+   "column": "patient_id",
+   "ref_table": "patients",
+   "ref_column": "id"
+  },
+  {
+   "table": "invoices",
+   "column": "patient_id",
+   "ref_table": "patients",
+   "ref_column": "id"
+  },
+  {
+   "table": "lab_results",
+   "column": "patient_id",
+   "ref_table": "patients",
+   "ref_column": "id"
+  },
+  {
+   "table": "patient_logins",
+   "column": "patient_id",
+   "ref_table": "patients",
+   "ref_column": "id"
+  },
+  {
+   "table": "prescriptions",
+   "column": "appointment_id",
+   "ref_table": "appointments",
+   "ref_column": "id"
+  }
+ ],
+ "principal_candidates": [
+  {
+   "table": "patients",
+   "reason": "Has email, phone, a sign-in link, an ID number and names; 4 other tables point to it",
+   "score": 14.0
+  },
+  {
+   "table": "doctors",
+   "reason": "Has names; 1 other table points to it",
+   "score": 1.5
+  },
+  {
+   "table": "clinic_staff",
+   "reason": "Has names; 0 other tables point to it",
+   "score": 1.0
+  }
+ ],
+ "scan": {
+  "version": 2,
+  "values_sampled": true,
+  "sample_size": 200,
+  "tables_unreadable": []
+ }
 }

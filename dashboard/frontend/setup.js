@@ -332,14 +332,18 @@ const Setup = (() => {
       return `<div class="discover-results">
           ${ref?.match ? `<div class="panel test-result ok">✓ Your database matches the ${esc(tpl()?.name || "")} template's reference setup (${esc(ref.name)}). Its answers are filled in for you on the next steps; keep them and the starting rules will be exactly that setup's.</div>`
             : ref ? `<p class="muted">Not the ${esc(ref.name)} layout (missing ${esc(ref.missing.slice(0, 3).join(", "))}${ref.missing.length > 3 ? "…" : ""}): answers are suggested from your database instead.</p>` : ""}
-          <p class="muted">Found <b>${d.tables?.length || 0}</b> tables. <b>${pd.length}</b> columns are marked as personal data; the scan judged them from their names, without reading any values.
-            Check each category, and mark anything it got wrong (a product's or a room's name, say) as not personal data.
+          <p class="muted">Found <b>${d.tables?.length || 0}</b> tables. <b>${pd.length}</b> columns are marked as personal data. ${d.scan?.values_sampled
+              ? `The scan judged each column by its name and a sample of up to ${d.scan.sample_size} values, checked in memory and not kept (hover a column to see why).`
+              : "The scan judged them from their names, without reading any values."}
+            Check each category, and mark anything it got wrong as not personal data.
             <br><span class="muted">Contact is email, phone and address; Other is age, gender, photos and the like; Free text is notes and comments that may hold anything.</span>
             <button type="button" class="btn ghost sm" data-act="rediscover">Scan again</button></p>
+          ${d.scan?.tables_unreadable?.length ? `<p class="cp-red">This login couldn't read ${d.scan.tables_unreadable.length} table${d.scan.tables_unreadable.length > 1 ? "s" : ""} (${esc(d.scan.tables_unreadable.slice(0, 5).join(", "))}): judged by column names only.</p>` : ""}
+          ${(d.personal_columns || []).some((x) => x.category === "children") ? `<p class="cp-red">Some sampled people are under 18. Children's data needs a parent's verifiable consent (DPDP section 9).</p>` : ""}
           <div class="scan-tables">
             ${Object.entries(byTable).map(([t, rs]) => `<section class="scan-table">
               <h4><code>${esc(t)}</code><span class="muted">${rs.filter((r) => r.category).length} of ${rs.length} personal</span></h4>
-              ${rs.map((r) => `<div class="scan-row${r.category ? "" : " off"}"><code>${esc(r.column)}</code><span class="scan-hint" title="What the scan thought it was">${esc(r.hint)}</span>${catSelect(r)}</div>`).join("")}
+              ${rs.map((r) => `<div class="scan-row${r.category ? "" : " off"}"><code>${esc(r.column)}</code><span class="scan-hint" title="${esc(r.why || "What the scan thought it was")}">${esc(r.hint)}</span>${catSelect(r)}</div>`).join("")}
             </section>`).join("") || `<p class="muted">The scan found no personal columns. Add the ones it missed below.</p>`}
           </div>
           <form id="scanAdd" class="scan-add" autocomplete="off">
@@ -350,7 +354,9 @@ const Setup = (() => {
             <button type="button" class="btn ghost sm" data-act="scan-add">Add</button>
           </form>
           <details><summary>All tables (${tableNames.length})</summary>
-            <ul class="disc-list">${(d.tables || []).map((t) => `<li>${esc(t.name)} (${t.columns?.length || 0} columns) ${t.personal ? '<span class="cp-tag warn">Personal data</span>' : ""}</li>`).join("")}</ul></details>
+            <ul class="disc-list">${(d.tables || []).map((t) => `<li>${esc(t.name)} (${t.columns?.length || 0} columns${t.rows != null ? `, ${t.rows_exact ? "" : "about "}${Number(t.rows).toLocaleString("en-IN")} rows` : ""}) ${t.personal ? '<span class="cp-tag warn">Personal data</span>' : ""}</li>`).join("")}</ul></details>
+          ${d.not_personal?.length ? `<details><summary>Named like personal data, but ruled out (${d.not_personal.length})</summary>
+            <ul class="disc-list">${d.not_personal.map((x) => `<li><code>${esc(x.table)}.${esc(x.column)}</code>: ${esc(x.why)}</li>`).join("")}</ul></details>` : ""}
         </div>`;
     },
 
@@ -385,7 +391,7 @@ const Setup = (() => {
       };
       return `<form id="peopleForm" class="setup-fields">
           <p class="muted">Whose personal data does the database hold? Start with your ${esc(plural().toLowerCase())}; add other kinds if their data is kept too, such as guests on a booking or staff.</p>
-          ${!ps.length && cands.length ? `<div class="people-cands"><span>Tables that look like people, best guess first:</span>${cands.map((c) => `<button type="button" class="btn ghost sm" data-principal="${esc(c.table)}" title="${esc(c.reason)}">${esc(c.table)}</button>`).join("")}<small class="muted">A guess from column names: check it's really a table of people, not of rooms or products.</small></div>` : ""}
+          ${!ps.length && cands.length ? `<div class="people-cands"><span>Tables that look like people, best guess first:</span>${cands.map((c) => `<button type="button" class="btn ghost sm" data-principal="${esc(c.table)}" title="${esc(c.reason)}">${esc(c.table)}</button>`).join("")}<small class="muted">Ranked by email, phone and a sign-in link (hover for why): check it's really a table of people.</small></div>` : ""}
           ${(ps.length ? ps : [{ table: "", key: "", columns: {} }]).map(card).join("")}
           ${ps.length && ps.length < MAX_PEOPLE ? `<button type="button" class="btn ghost" data-act="add-person">+ Add another kind of person</button>` : ""}
         </form>`;
@@ -831,7 +837,8 @@ Content-Type: application/x-ndjson</pre>
     for (const x of S.discover?.personal_columns || []) {
       if (x.kind === "consent" || x.kind === "erasure" || seen.has(`${x.table}.${x.column}`)) continue;
       seen.add(`${x.table}.${x.column}`);
-      rows.push({ table: x.table, column: x.column, hint: x.kind.replace(/_/g, " "), category: at(x.table, x.column)?.category || "" });
+      rows.push({ table: x.table, column: x.column, hint: (x.label || x.kind.replace(/_/g, " ")).toLowerCase(), why: (x.evidence || []).join("; "),
+                  category: at(x.table, x.column)?.category || "" });
     }
     for (const x of pd) if (!seen.has(`${x.table}.${x.column}`)) { seen.add(`${x.table}.${x.column}`); rows.push({ table: x.table, column: x.column, hint: "added", category: x.category }); }
     return rows.sort((a, b) => a.table.localeCompare(b.table));
@@ -843,7 +850,7 @@ Content-Type: application/x-ndjson</pre>
       const k = `${x.table}.${x.column}`;
       if (x.kind === "consent" || x.kind === "erasure" || seen.has(k)) continue;
       seen.add(k);
-      out.push({ table: x.table, column: x.column, category: KIND_CATEGORY[x.kind] || "other" });
+      out.push({ table: x.table, column: x.column, category: x.category || KIND_CATEGORY[x.kind] || "other" });
     }
     return out;
   }
