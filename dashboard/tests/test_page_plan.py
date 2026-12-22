@@ -120,6 +120,13 @@ class BuildPlan(unittest.TestCase):
         pages, _, _ = self.plan(people=None)
         self.assertEqual(pages["retention"]["missing"][0]["need"], "people")
 
+    def test_children_found_but_no_age_column(self):
+        pages, _, _ = self.plan(children={"found": True, "checked": False})
+        self.assertEqual(pages["consent"]["state"], "limited")
+        self.assertEqual((pages["consent"]["off"][0]["part"], pages["consent"]["off"][0]["fix_step"]), ("children", "consent"))
+        for kids in ({"found": True, "checked": True}, {"found": False, "checked": False}):
+            self.assertEqual(self.plan(children=kids)[0]["consent"]["state"], "full")
+
     def test_waiting_and_ago(self):
         _, _, out = self.plan(app_logs={"state": "waiting"})
         self.assertEqual(out["sources"][1]["text"], "Set up, no app log lines yet")

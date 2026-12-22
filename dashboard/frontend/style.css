@@ -2437,3 +2437,4 @@ button.setup-step.active .setup-step-num{background:var(--primary-soft);border-c
 .guide-code pre{white-space:pre;padding-right:72px}
 .guide-code [data-copy]{position:absolute;top:6px;right:6px}
 .guide-notes{margin:0;padding-left:18px;font-size:12.5px}
+.purpose-row label.check{display:flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;color:var(--text-2)}

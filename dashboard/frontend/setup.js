@@ -53,7 +53,7 @@ const Setup = (() => {
   const MAX_PEOPLE = 5, MAX_HOPS = 4;
   const SESSION_RX = /(login|session|refresh_token)s?$/i;
   const EMPTY_EM = () => ({ config_version: 2, people: [], links: [], session_tables: [], activity: [], personal_data: [] });
-  const EMPTY = () => ({ client: { principal_label: {}, database: {}, logs: {} }, entity_map: EMPTY_EM(), consent: {}, events: {},
+  const EMPTY = () => ({ client: { principal_label: {}, database: {}, logs: {} }, entity_map: EMPTY_EM(), consent: {}, children: {}, events: {},
                          policy: {}, retention: {}, log_mapping: { fields: {}, level_map: {} } });
 
   const S = {
@@ -331,6 +331,54 @@ const Setup = (() => {
   const noScanNote = (what) => `<div class="panel setup-note" role="status"><h4>${esc(what)} stay as they are</h4>
       <p class="muted">Changing them needs a scan of your database as it is now. Go back to <b>Connect database</b>, enter the read-only settings, and the scan runs on the next step.</p></div>`;
 
+  // Children (DPDP s.9): which column gives each person's age, and where a parent's consent is recorded.
+  const AGE_KIND = (c) => (/(dob|birth)/i.test(c) ? "dob" : /minor|child|under_?18/i.test(c) ? "minor" : "age");
+  function childGuess(t) {
+    const names = cols(t).map((c) => c.name), scan = (S.discover?.personal_columns || []).filter((x) => x.table === t);
+    const age = scan.find((x) => x.kind === "age" || x.category === "children")?.column || names.find((c) => /(^|_)(dob|date_of_birth|birth_?date|age|is_minor|minor)$/i.test(c)) || "";
+    const own = names.find((c) => /(guardian|parent)/i.test(c) && /(consent|verified|_at$)/i.test(c));
+    if (own) return { age, guardian: `col:${own}` };
+    for (const o of guardianOptions(t)) if (/(guardian|parent)/i.test(o.value) && /(consent|verified|_at$)/i.test(o.value.split("|")[2] || "")) return { age, guardian: o.value };
+    return { age, guardian: "" };
+  }
+  // A column of the person's own table, or a time column of a table that points at the person (guardians.student_id).
+  function guardianOptions(t) {
+    const out = cols(t).map((c) => ({ value: `col:${c.name}`, label: `${t}.${c.name}` }));
+    for (const f of S.discover?.foreign_keys || []) {
+      if (f.ref_table !== t || f.table === t) continue;
+      for (const c of cols(f.table)) if (c.name !== f.column) out.push({ value: `tbl:${f.table}|${f.column}|${c.name}`, label: `${f.table}.${c.name} (linked by ${f.column})` });
+    }
+    return out;
+  }
+  const guardianValue = (g) => (!g ? "" : g.column ? `col:${g.column}` : g.table ? `tbl:${g.table}|${g.principal_column}|${g.time}` : "");
+  function childrenBox(t) {
+    const ch = S.draft.children || {}, names = cols(t).map((c) => c.name);
+    const found = (S.discover?.personal_columns || []).some((x) => x.category === "children");
+    const g = ch.age ? ch : childGuess(t), ageCol = ch.age?.column ?? g.age, kind = ch.age?.kind || (ageCol ? AGE_KIND(ageCol) : "dob");
+    const gv = ch.age ? guardianValue(ch.guardian) : g.guardian;
+    const opts = guardianOptions(t);
+    return `<fieldset class="field"><legend>Children (DPDP s.9)</legend>
+        <p class="muted">If anyone under 18 can use your service, a parent's or guardian's consent is needed first, and no tracking or targeted ads may reach them. Pick where each ${esc(singular().toLowerCase())}'s age is kept, and NigraniAI checks both.${found ? ` <b class="cp-red">The scan found children's data.</b>` : ""}</p>
+        <div class="grid-2">
+          <label><span>Age is in</span>${select("child_age", names, ageCol, { none: "We don't store ages" })}</label>
+          <label><span>That column holds</span><select name="child_kind">
+            <option value="dob" ${kind === "dob" ? "selected" : ""}>A date of birth</option>
+            <option value="age" ${kind === "age" ? "selected" : ""}>An age in years</option>
+            <option value="minor" ${kind === "minor" ? "selected" : ""}>Yes / no: under 18</option></select></label>
+          <label><span>Parent's consent recorded in</span><select name="child_guardian"><option value="">Not recorded</option>${opts.map((o) =>
+            `<option value="${esc(o.value)}" ${o.value === gv ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>
+        </div>
+        <p class="muted">The parent's consent column should hold when it was given (or yes / no). Only the date each person turns 18 leaves the server, not their date of birth.</p>
+      </fieldset>`;
+  }
+  function readChildren(f) {
+    if (!f.child_age) return {};
+    const [kind, ...rest] = String(f.child_guardian || "").split(":"), v = rest.join(":");
+    const [table, principal_column, time] = v.split("|");
+    return { age: { column: f.child_age, kind: f.child_kind || AGE_KIND(f.child_age) },
+             ...(kind === "col" && v ? { guardian: { column: v } } : kind === "tbl" && time ? { guardian: { table, principal_column, time } } : {}) };
+  }
+
   /* ---------- Steps ---------- */
   const steps = {
     company: () => {
@@ -500,6 +548,7 @@ const Setup = (() => {
             ${row("erased_at", "Erased at", e.erased_at)}
             <label><span>Name an erased ${esc(singular().toLowerCase())} gets</span><input type="text" name="anonymised_name" value="${esc(e.anonymised_name || `Erased ${singular().toLowerCase()}`)}" maxlength="80"></label>
           </div></fieldset>
+          ${childrenBox(t)}
         </form>`;
     },
 
@@ -653,6 +702,7 @@ Content-Type: application/x-ndjson</pre>
       <select name="p_consent" aria-label="How consent is given">
         <option value="notice" ${p.consent_type !== "opt_in" ? "selected" : ""}>Notice at sign-up</option>
         <option value="opt_in" ${p.consent_type === "opt_in" ? "selected" : ""}>Separate opt-in</option></select>
+      ${S.draft.children?.age ? `<label class="check" title="Tracking, behavioural monitoring or targeted ads: never for children (DPDP s.9(3))"><input type="checkbox" name="p_tracking" ${(p.tracking ?? p.consent_type === "opt_in") ? "checked" : ""}> Tracking or ads</label>` : ""}
       <button type="button" class="btn ghost sm" data-act="remove-purpose" data-i="${i}" aria-label="Remove purpose">Remove</button>
     </div>`;
   }
@@ -714,7 +764,8 @@ Content-Type: application/x-ndjson</pre>
       const v = (n) => row.querySelector(`[name="${n}"]`)?.value?.trim() || "";
       const base = srcP[Number(row.dataset.purpose)] || {};
       return { ...base, id: row.dataset.id || undefined, name: v("p_name"), description: v("p_desc"), legal_basis: v("p_basis"),
-               consent_type: v("p_consent"), data_categories: row.dataset.cats ? row.dataset.cats.split(",") : [] };
+               consent_type: v("p_consent"), data_categories: row.dataset.cats ? row.dataset.cats.split(",") : [],
+               ...(row.querySelector('[name="p_tracking"]') ? { tracking: row.querySelector('[name="p_tracking"]').checked } : {}) };
     }) };
     S.draft.retention = { rules: [...document.querySelectorAll("[data-rule]")].map((row) => {
       const base = { ...(srcR[Number(row.dataset.rule)] || {}) };
@@ -1184,6 +1235,7 @@ Content-Type: application/x-ndjson</pre>
       const f = formData("consentForm"); if (!f) return false;
       const p = first();
       d.consent = { notice_version: f.notice_version, consented_at: f.consented_at };
+      d.children = readChildren(f);
       p.erasure = clean({ requested_at: f.requested_at, erased_at: f.erased_at, marketing_column: f.marketing_column,
                           anonymised_name: p.columns?.name ? f.anonymised_name : undefined });
     } else if (id === "retention") {

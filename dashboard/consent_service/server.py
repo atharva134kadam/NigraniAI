@@ -169,8 +169,20 @@ def shop_rows(table, columns):
     keep = [c for c in wanted if c not in BLOCKED_COLUMNS]
     if not keep:
         return {"columns": [], "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": []}
-    rows = DB.all_rows(table, keep)
-    return {"columns": keep, "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": [{c: r.get(c) for c in keep} for r in rows]}
+    rows = [{c: r.get(c) for c in keep} for r in DB.all_rows(table, keep)]
+    _children_minimised(table, rows)
+    return {"columns": keep, "blocked": sorted(set(wanted) & BLOCKED_COLUMNS), "rows": rows}
+
+
+def _children_minimised(table, rows):
+    """The children's check (s.9) needs to know when each person turns 18, not their date of birth: a date of
+    birth leaves the server as that date, or as "adult" for anyone who was already 18 when the DPDP Act passed."""
+    ch = read_doc("policy").get("children") or {}
+    age = ch.get("age") or {}
+    p = shop_db.first_person(ENTITY_MAP)
+    if age.get("kind") != "dob" or not p or table != p.get("table"):
+        return
+    shop_db.minimise_birth_dates(rows, age.get("column"), int(ch.get("adult_age") or 18))
 
 
 # ---------------------------------------------------------------- filtered queries (server-side counts and pages)
@@ -216,7 +228,9 @@ def shop_query(table, columns, filters, order=None, limit=50, offset=0):
     keep = [c for c in wanted if c not in BLOCKED_COLUMNS]
     rows = DB.select(table, keep or "*", where or None, sort, max(0, min(int(limit), 1000)), max(0, int(offset)))
     total = DB.count(table, where or None)
-    return {"columns": keep, "rows": [{c: r.get(c) for c in keep} for r in rows], "total": total}
+    rows = [{c: r.get(c) for c in keep} for r in rows]
+    _children_minimised(table, rows)
+    return {"columns": keep, "rows": rows, "total": total}
 
 
 def _ts(v):
@@ -343,7 +357,21 @@ def capability_facts(token):
         "detectors": [{"id": d["id"], "source": d.get("source"), **({"event": events.get(d["event"], {}).get("text") or d["event"]} if unmapped(d) else {})}
                       for d in breach.get("detectors") or []],
         "schema_changes": schema_watch.plan_facts(rescan_report()) if not SETUP_MODE else [],
+        "children": {"found": children_found(), "checked": bool(((read_doc("policy").get("children") or {}).get("age") or {}).get("column"))},
     }
+
+
+def children_found():
+    """Whether the last scan (setup or nightly) marked any column as children's data."""
+    for f in (DATA / "setup" / "rescan" / "latest.json", DATA / "setup" / "discover.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d.get("personal"), dict):                # a nightly snapshot: {"table.column": category}
+            return "children" in d["personal"].values()
+        return any(c.get("category") == "children" for c in d.get("personal_columns") or [] if isinstance(c, dict))
+    return False
 
 
 def capabilities(token, force=False):
@@ -427,6 +455,14 @@ def validate_policy(doc):
                 datetime.fromisoformat(str(n.get("since") or "").replace("Z", "+00:00"))
             except ValueError:
                 raise ValueError(f"notice {n.get('id')}: a mandatory notice needs the date it became mandatory ('since')")
+    ch = doc.get("children") or {}
+    if ch:
+        age = ch.get("age") or {}
+        if age.get("kind") not in ("dob", "age", "minor") or not IDENT.match(str(age.get("column") or "")):
+            raise ValueError("children: the age needs a column and a kind (dob, age or minor)")
+        for k, v in (ch.get("guardian") or {}).items():
+            if not IDENT.match(str(v or "")):
+                raise ValueError(f"invalid name in the parent consent setting: {v}")
     su = doc.get("signup") or {}
     for col in ([su.get("column")] if isinstance(su.get("column"), str) else su.get("column") or []):
         if col and not IDENT.match(str(col)):
@@ -4866,6 +4902,7 @@ def current_as_draft():
     fm = read_doc("policy").get("field_map") or {}
     return {"step": 0, "client": strip(files.get("client.json")), "entity_map": strip(files.get("entity-map.json")),
             "consent": {k: fm[k] for k in ("notice_version", "consented_at") if fm.get(k)},
+            "children": setup_api.children_settings(read_doc("policy").get("children")),
             "events": setup_api.current_events(baseline_of("breach")),
             "log_mapping": strip(files.get("log-mapping.json")), "policy": {}, "retention": {}}
 
@@ -5114,7 +5151,7 @@ def setup_apply(user, body):
         if problems:
             raise setup_api.SetupError("not applied: " + "; ".join(problems[:8]))
         current = setup_api.folder_files(CLIENT_CFG["dir"])
-        new = setup_api.edited_files(current, draft, baseline_of("breach"))
+        new = setup_api.edited_files(current, draft, baseline_of("breach"), baseline_of("policy"))
         if new == current:
             raise setup_api.SetupError("nothing changed")
         policy, dm = read_doc("policy"), read_datamap()["config"]

@@ -19,7 +19,7 @@ import re
 import threading
 import time
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+from datetime import date as _date, datetime, timedelta, timezone
 
 import connectors
 from connectors.base import ConnectorError
@@ -386,3 +386,30 @@ def lookup_people(db: ShopDB, em: dict, q: str):
         kind = "phone"
         rows = db.ends_with(p["table"], k, c["phone"], digits[-10:])
     return kind, sorted({r[k] for r in rows if r.get(k) is not None}, key=lambda v: (str(type(v)), v))
+
+
+# ---------------------------------------------------------------- children (DPDP s.9)
+DPDP_ACT_DATE = _date(2023, 8, 11)
+
+
+def adult_on(value, adult_age=18):
+    """The date a date of birth turns adult_age, or None when it can't be read."""
+    try:
+        b = _date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+    try:
+        return b.replace(year=b.year + adult_age)
+    except ValueError:                                     # born on 29 February
+        return _date(b.year + adult_age, 3, 1)
+
+
+def minimise_birth_dates(rows, column, adult_age=18):
+    """The children's check needs to know when each person turns 18, not their date of birth: each value of
+    `column` becomes that date, or "adult" for anyone already 18 when the DPDP Act passed (in place)."""
+    for r in rows:
+        if r.get(column) in (None, ""):
+            continue
+        d = adult_on(r[column], adult_age)
+        r[column] = None if d is None else "adult" if d <= DPDP_ACT_DATE else d.isoformat()
+    return rows

@@ -156,6 +156,7 @@ def build_plan(f: dict, computed_at: str, trigger: str) -> dict:
         consent_mapping, erasure_columns, activity_signals, retention_rules     true / false
         detectors     [{"id": "D1", "source": "activity_logs" | "database_logs"}], plus "event": what happened, for a
                       detector whose event the client hasn't named yet (e.g. "A staff member opened the full list")
+        children        {"found": the last scan marked children's data, "checked": the policy knows each person's age}
         schema_changes  open changes from the nightly re-scan (schema_watch.plan_facts): [{"pages": [...], "text"}].
                       Each makes those pages Limited (part "schema_change") until the root user deals with it
     """
@@ -203,7 +204,9 @@ def build_plan(f: dict, computed_at: str, trigger: str) -> dict:
     elif not f.get("consent_mapping"):
         consent = _page("consent", [_reason("consent_mapping", f"The database has no column recording when {who.lower()} agreed to the privacy notice", "consent")])
     else:
-        consent = _page("consent")
+        kids = f.get("children") or {}
+        consent = _page("consent", [], [_off("children", "The scan found children's data, but no age column is set, so the parent's consent check (DPDP s.9) is off", "consent")]
+                        if kids.get("found") and not kids.get("checked") else [])
     pages.append(consent)
     pages.append(_page("datamap", [no_db] if not db_ok else [],
                        [] if up["db_activity"] else [_off("who_reads", "Who reads each table needs database activity logs", "logs")]))

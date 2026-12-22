@@ -18,6 +18,7 @@ DASHBOARD = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DASHBOARD / "consent_service"))
 import client_config as cc  # noqa: E402
 import setup_api as sa  # noqa: E402
+import dpdp_baseline  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_templates import ROOT as TEMPLATES  # noqa: E402
@@ -620,6 +621,102 @@ class EdtechTemplate(unittest.TestCase):
         ret = {r["id"]: r for r in sets["retention"]["rules"]}
         self.assertEqual((ret["P1"]["table"], ret["L1"]["table"]), ("proctoring_snapshots", "course_orders"))
         self.assertIn("children", json.dumps(sets["policy"]["purposes"]))
+
+
+class ChildrenCheck(unittest.TestCase):
+    """DPDP s.9: the Children section of the setup, consent rules R9-R10 and their baseline lock."""
+
+    def setUp(self):
+        self.tpl = json.loads((TEMPLATES / "edtech" / "template.json").read_text(encoding="utf-8"))
+        cols = lambda *n: [{"name": c, "type": "text"} for c in ("id",) + n]
+        schema = {"students": cols("full_name", "email", "date_of_birth", "privacy_notice_version", "consented_at", "created_at"),
+                  "guardians": cols("student_id", "full_name", "consented_at"), "enrollments": cols("student_id", "created_at")}
+        fks = [{"table": t, "column": "student_id", "ref_table": "students", "ref_column": "id"} for t in ("guardians", "enrollments")]
+        self.discovered = sa.describe_schema(schema, fks)
+        self.raw = {"step": 6, "client": {"name": "LearnCo", "template": "edtech", "singular": "Student", "plural": "Students", "db_kind": "postgres"},
+                    "entity_map": {"principal": {"table": "students", "id": "id", "name": "full_name", "email": "email", "created_at": "created_at"},
+                                   "linked": [{"table": "enrollments", "via": "student_id", "label": "Enrolments", "on_erasure": "delete"}],
+                                   "erasure": {"notice_version": "privacy_notice_version", "consented_at": "consented_at"}},
+                    "children": {"age": {"column": "date_of_birth", "kind": "dob"},
+                                 "guardian": {"table": "guardians", "principal_column": "student_id", "time": "consented_at"}},
+                    "policy": {"purposes": []}, "retention": {"rules": []}, "log_mapping": {"source": "log_service"}}
+
+    def test_the_section_is_kept_tidy(self):
+        self.assertEqual(sa.normalise_draft(self.raw)["children"], self.raw["children"])
+        self.assertEqual(sa.children_settings({"age": {"column": "is_minor", "kind": "weird"}, "guardian": {"column": "parent_ok", "x": 1}}),
+                         {"age": {"column": "is_minor", "kind": "dob"}, "guardian": {"column": "parent_ok"}})
+        for none in (None, {}, {"age": {}}, {"guardian": {"column": "x"}}, "x"):
+            self.assertEqual(sa.children_settings(none), {})
+        bad = copy.deepcopy(self.raw)
+        bad["children"]["guardian"]["time"] = "verified_on"
+        self.assertIn("column guardians.verified_on was not found in the database", sa.check_draft(sa.normalise_draft(bad), [self.tpl], self.discovered))
+
+    def test_rules_r9_r10_only_when_ages_are_known(self):
+        draft = sa.normalise_draft(self.raw)
+        self.assertEqual(sa.check_draft(draft, [self.tpl], self.discovered), [])
+        pol = sa.build_rule_sets(draft, self.tpl, self.discovered, CORE)["policy"]
+        self.assertEqual([r["id"] for r in pol["rules"]][-2:], ["R9", "R10"])
+        self.assertEqual(pol["children"]["adult_age"], 18)
+        self.assertEqual({p["id"]: p["tracking"] for p in pol["purposes"]}["offers"], True)
+        self.assertEqual({p["id"]: p["tracking"] for p in pol["purposes"]}["learning"], False)
+        no_kids = sa.normalise_draft({**self.raw, "children": {}})
+        pol = sa.build_rule_sets(no_kids, self.tpl, self.discovered, CORE)["policy"]
+        self.assertNotIn("R9", [r["id"] for r in pol["rules"]])
+        self.assertNotIn("children", pol)
+        self.assertNotIn("tracking", pol["purposes"][0])
+
+    def test_locked_once_there(self):
+        floor = sa.build_rule_sets(sa.normalise_draft(self.raw), self.tpl, self.discovered, CORE)["policy"]
+        weaker = copy.deepcopy(floor)
+        weaker["rules"] = [dict(r, enabled=False, severity="low") if r["id"] == "R9" else r for r in weaker["rules"] if r["id"] != "R10"]
+        del weaker["children"]
+        fixed, issues = dpdp_baseline.check("policy", weaker, floor)
+        text = " ".join(issues)
+        for want in ("R9", "R10", "cannot be removed", "age column"):
+            self.assertIn(want, text)
+        self.assertEqual(dpdp_baseline.check("policy", fixed, floor)[1], [])
+        moved = copy.deepcopy(floor)
+        moved["children"]["age"]["column"] = "dob_old"
+        fixed, issues = dpdp_baseline.check("policy", moved, floor)
+        self.assertEqual(fixed["children"], floor["children"])
+        self.assertEqual(dpdp_baseline.check("policy", CORE["policy"], CORE["policy"])[1], [], "copies without ages are unchanged")
+
+    def test_activation_writes_a_folder_that_loads(self):
+        draft = sa.normalise_draft(self.raw)
+        sets = sa.build_rule_sets(draft, self.tpl, self.discovered, CORE)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = sa.write_client(Path(tmp), draft, sets)
+            cfg = cc.load_client(target)
+            pol = json.loads(cc.starting_file(cfg, "default_policy.json").read_text(encoding="utf-8"))
+            self.assertEqual(pol["children"]["guardian"]["table"], "guardians")
+
+    def test_edit_setup_adds_and_removes_the_check(self):
+        current = {"client.json": {"client_id": "learnco", "template": "edtech", "database": {"kind": "postgres"}},
+                   "entity-map.json": {}, "log-mapping.json": {}, "default_policy.json": copy.deepcopy(CORE["policy"])}
+        draft = sa.normalise_draft(self.raw)
+        new = sa.edited_files(current, draft, {})
+        pol = new["default_policy.json"]
+        self.assertEqual((pol["children"]["age"]["column"], [r["id"] for r in pol["rules"]][-2:]), ("date_of_birth", ["R9", "R10"]))
+        self.assertEqual(sa.edited_files({**current, "default_policy.json": pol}, draft, {})["default_policy.json"], pol, "applied twice: no new rules")
+        off = sa.edited_files({**current, "default_policy.json": pol}, sa.normalise_draft({**self.raw, "children": {}}), {})
+        self.assertNotIn("children", off["default_policy.json"])
+        self.assertNotIn("default_policy.json", sa.edited_files({k: v for k, v in current.items() if k != "default_policy.json"},
+                                                               sa.normalise_draft({**self.raw, "children": {}}), {}, CORE["policy"]))
+
+    def test_a_reference_without_children_is_not_used(self):
+        tdir = TEMPLATES / "hospitality"
+        ref = sa.load_reference(tdir)
+        tables = {}
+        for t, c in sa.reference_needs(ref):
+            tables.setdefault(t, set()).add(c or "id")
+        disc = {"tables": [{"name": t, "columns": [{"name": c, "type": "text"} for c in sorted(cs | {"id", "age"})]} for t, cs in tables.items()]}
+        tpl = json.loads((tdir / "template.json").read_text(encoding="utf-8"))
+        draft = {"client": {"name": "Hotel", "principal_label": {"singular": "Guest", "plural": "Guests"}, "template": "hospitality"},
+                 "entity_map": copy.deepcopy(ref["entity_map"]), "consent": dict(ref["consent"]),
+                 "policy": {"purposes": copy.deepcopy(tpl["purposes"])}, "retention": {"rules": copy.deepcopy(tpl["retention"])}}
+        self.assertEqual(sa.starting_rules(draft, tpl, tdir, disc, CORE)[1], "reference")
+        draft["children"] = {"age": {"column": "age", "kind": "age"}}
+        self.assertEqual(sa.starting_rules(draft, tpl, tdir, disc, CORE)[1], "template")
 
 
 class HospitalityReference(unittest.TestCase):

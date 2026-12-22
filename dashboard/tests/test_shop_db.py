@@ -227,5 +227,17 @@ class OddColumnNames(unittest.TestCase):
         self.assertEqual(self.db.conn.asked, [], "limit 0 never reaches the database")
 
 
+
+class BirthDates(unittest.TestCase):
+    """DPDP s.9: only the date each person turns 18 leaves the server, never the date of birth."""
+
+    def test_dates_of_birth_become_the_adult_date(self):
+        rows = [{"dob": "2010-05-04"}, {"dob": "1990-01-01T00:00:00"}, {"dob": "2005-08-11"}, {"dob": "2008-02-29"},
+                {"dob": None}, {"dob": "not a date"}, {"dob": ""}]
+        shop_db.minimise_birth_dates(rows, "dob")
+        self.assertEqual([r["dob"] for r in rows], ["2028-05-04", "adult", "adult", "2026-03-01", None, None, ""])
+        self.assertEqual(shop_db.adult_on("2007-06-30", 21).isoformat(), "2028-06-30")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
