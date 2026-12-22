@@ -83,6 +83,28 @@ class Templates(unittest.TestCase):
             self.assertTrue(any(expect in p for p in problems), f"{expect!r} not in {problems}")
         self.assertEqual(cc.check_template(tpl, SCHEMA), [])
 
+    def test_checker_catches_bad_breach_checks(self):
+        tpl = json.loads((ROOT / "fintech" / "template.json").read_text(encoding="utf-8"))
+        t1 = lambda t: t["extra_detectors"][0]                              # T1: bulk read of KYC tables
+        t3 = lambda t: t["extra_detectors"][2]                              # T3: an event check
+        cases = {
+            "does not match ^T[0-9]{1,2}$": lambda t: t1(t).update(id="D8"),
+            "$.extra_detectors: duplicate id": lambda t: t["extra_detectors"].append(copy.deepcopy(t1(t))),
+            "database_logs has no field 'actor_ref'": lambda t: t1(t).update(group_by="actor_ref"),
+            "a sum needs a numeric field": lambda t: t1(t).update(sum_field="db_table"),
+            "only database_logs record tables": lambda t: t3(t).update(table_pattern="kyc"),
+            "is not one of this template's events": lambda t: t3(t).update(event="nope"),
+            "needs exactly one 'event eq' condition": lambda t: t3(t).update(match=[]),
+            "pattern 'kyc(':": lambda t: t1(t).update(table_pattern="kyc("),
+            "$.events.otp_failed.example: is required": lambda t: t["events"]["otp_failed"].pop("example"),
+        }
+        for expect, change in cases.items():
+            t = copy.deepcopy(tpl)
+            change(t)
+            problems = cc.check_template(t, SCHEMA)
+            self.assertTrue(any(expect in p for p in problems), f"{expect!r} not in {problems}")
+        self.assertEqual(cc.check_template(tpl, SCHEMA), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

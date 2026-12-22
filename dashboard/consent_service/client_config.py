@@ -560,13 +560,56 @@ def check_template(tpl: dict, schema: dict) -> list[str]:
             problems.append(f"{w}.legal: a legal minimum must be legal: true")
         if r["legal"] and not r.get("ref"):
             problems.append(f"{w}.ref: a legal rule must cite its law")
+    events = tpl.get("events") or {}
+    for k, v in events.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", str(k)):
+            problems.append(f"$.events.{k}: an event id is lower case letters, digits and _")
+        for f in ("text", "example"):
+            if not isinstance(v, dict) or not isinstance(v.get(f), str) or not v[f].strip():
+                problems.append(f"$.events.{k}.{f}: is required")
+    det_ids = [d["id"] for d in tpl.get("extra_detectors") or []]
+    if len(det_ids) != len(set(det_ids)):
+        problems.append("$.extra_detectors: duplicate id(s)")
+    for i, d in enumerate(tpl.get("extra_detectors") or []):
+        w, fields = f"$.extra_detectors[{i}]", DETECTOR_FIELDS[d["source"]]
+        for m in d["match"]:
+            if m["field"] not in fields:
+                problems.append(f"{w}.match: {d['source']} has no field {m['field']!r}")
+            elif m["op"] == "has" and fields[m["field"]] != "array":
+                problems.append(f"{w}.match: 'has' only works on list fields")
+        if d.get("group_by") and d["group_by"] not in fields:
+            problems.append(f"{w}.group_by: {d['source']} has no field {d['group_by']!r}")
+        if d["measure"] == "sum" and fields.get(d.get("sum_field")) != "int":
+            problems.append(f"{w}.sum_field: a sum needs a numeric field")
+        if d.get("table_pattern") and d["source"] != "database_logs":
+            problems.append(f"{w}.table_pattern: only database_logs record tables")
+        if d.get("event"):
+            if d["event"] not in events:
+                problems.append(f"{w}.event: {d['event']!r} is not one of this template's events")
+            if d["source"] != "activity_logs" or sum(1 for m in d["match"] if m["field"] == "event" and m["op"] == "eq") != 1:
+                problems.append(f"{w}.match: a check on an event reads activity_logs and needs exactly one 'event eq' condition")
+        if not d.get("table_pattern") and not d.get("event") and not d["match"]:
+            problems.append(f"{w}: a check needs a table pattern, an event or a condition")
     for i, p in [(i, h["pattern"]) for i, h in enumerate(tpl["table_hints"])] + \
+                [(i, d["table_pattern"]) for i, d in enumerate(tpl.get("extra_detectors") or []) if d.get("table_pattern")] + \
                 [(i, r.get("table_pattern")) for i, r in enumerate(tpl["retention"]) if r.get("table_pattern")]:
         try:
             re.compile(p)
         except re.error as e:
             problems.append(f"pattern {p!r}: {e}")
     return problems
+
+
+# The fields of each log source a breach detector can read (contract C9 for database_logs).
+DETECTOR_FIELDS = {
+    "activity_logs": {"service": "text", "level": "text", "kind": "text", "event": "text", "route": "text",
+                      "http_method": "text", "http_status": "int", "actor_type": "text", "actor_ref": "text",
+                      "data_category": "text", "severity": "text", "purpose": "text", "consent_status": "text",
+                      "risk_indicators": "array", "masked_pii_types": "array"},
+    "database_logs": {"service": "text", "level": "text", "event": "text", "operation": "text", "db_table": "text",
+                      "data_category": "text", "personal_data": "bool", "row_count": "int", "status": "text",
+                      "sql_state": "text", "slow": "bool", "duration_ms": "int"},
+}
 
 
 def load_templates(root: Path | None = None) -> list[dict]:

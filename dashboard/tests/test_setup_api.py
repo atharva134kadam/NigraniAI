@@ -719,6 +719,54 @@ class ChildrenCheck(unittest.TestCase):
         self.assertEqual(sa.starting_rules(draft, tpl, tdir, disc, CORE)[1], "template")
 
 
+class TemplateBreachChecks(unittest.TestCase):
+    """An industry template's own breach checks (T1, T2 ...): tables from the scan, events, the baseline lock."""
+
+    def tpl(self, tid):
+        return json.loads((TEMPLATES / tid / "template.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def disc(*tables, schema="public"):
+        return {"tables": [{"name": t, "columns": [{"name": "id", "type": "text"}]} for t in tables], "schema_name": schema}
+
+    def test_table_patterns_become_the_clients_tables(self):
+        checks = {d["id"]: d for d in sa.template_checks(self.tpl("fintech"), self.disc("kyc_documents", "pan_verifications", "email_verifications", "orders", schema="paydb"))}
+        self.assertEqual(checks["T1"]["match"][0], {"field": "db_table", "op": "in",
+                                                   "value": "paydb.kyc_documents,kyc_documents,paydb.pan_verifications,pan_verifications"})
+        self.assertEqual(checks["T2"]["match"][1], {"field": "operation", "op": "eq", "value": "COPY"})
+        self.assertNotIn("table_pattern", checks["T1"])
+        self.assertTrue(all(d["enabled"] for d in checks.values()))
+        self.assertEqual(checks["T3"]["match"], [{"field": "event", "op": "eq", "value": ""}], "named later, in Pages and alerts")
+
+    def test_a_check_without_tables_is_left_out_and_long_lists_are_capped(self):
+        self.assertEqual([d["id"] for d in sa.template_checks(self.tpl("hospitality"), self.disc("rooms", "bookings"))], ["T3"])
+        many = sa.template_checks(self.tpl("edtech"), self.disc(*[f"students_{i:02d}_archive_parents" for i in range(30)]))
+        self.assertLessEqual(len(many[0]["match"][0]["value"]), sa.MAX_IN)
+
+    def test_rule_sets_carry_them_and_the_baseline_locks_them(self):
+        tpl = self.tpl("hospitality")
+        draft = sa.normalise_draft({"client": {"name": "Inn", "template": "hospitality", "singular": "Guest", "plural": "Guests"},
+                                    "entity_map": {"principal": {"table": "booking_guests", "id": "id"}}})
+        br = sa.build_rule_sets(draft, tpl, self.disc("booking_guests"), CORE)["breach"]
+        self.assertEqual([d["id"] for d in br["detectors"]], ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "T1", "T2", "T3"])
+        self.assertIn("register_exported", br["events"])
+        self.assertEqual(sa.name_events(copy.deepcopy(br), {"register_exported": "FORM_C_EXPORT"}, keep_unnamed=False)["detectors"][-1]["match"][0]["value"], "FORM_C_EXPORT")
+        weaker = copy.deepcopy(br)
+        t1 = next(d for d in weaker["detectors"] if d["id"] == "T1")
+        t1.update(threshold=5000, severity="low")
+        t1["match"][0]["value"] = "nothing"
+        weaker["detectors"] = [d for d in weaker["detectors"] if d["id"] != "T2"]
+        issues = " ".join(dpdp_baseline.check("breach", weaker, br)[1])
+        for want in ("T1", "T2", "cannot be removed"):
+            self.assertIn(want, issues)
+        self.assertEqual(sa.build_rule_sets(draft, self.tpl("healthcare"), self.disc("booking_guests"), CORE)["breach"]["detectors"][-1]["id"], "D7")
+
+    def test_the_hotel_reference_includes_them(self):
+        ref = json.loads((TEMPLATES / "hospitality" / "default_breach.json").read_text(encoding="utf-8"))
+        built = sa.template_checks(self.tpl("hospitality"), self.disc("booking_guests"))
+        self.assertEqual([d for d in ref["detectors"] if d["id"].startswith("T")], built)
+
+
 class HospitalityReference(unittest.TestCase):
     """The hospitality template's reference setup (the hotel demo database, entity map version 2)."""
 

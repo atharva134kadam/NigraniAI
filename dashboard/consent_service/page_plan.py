@@ -9,6 +9,8 @@ Standard library only.
 
 from __future__ import annotations
 
+import re
+
 VERSION = 1
 PAGES = ("dashboard", "telemetry", "consent", "datamap", "retention", "breach", "anomaly", "ai", "iam", "usage",
          "readiness", "evidence", "account")
@@ -21,6 +23,7 @@ NEEDS = ("database", "people", "consent_mapping", "erasure_columns", "retention_
 FIX_STEPS = ("company", "connect", "scan", "people", "links", "consent", "retention", "logs", "pages")
 TRIGGERS = ("start", "activate", "edit", "nightly", "refresh")
 DETECTORS = ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "ML")
+TEMPLATE_CHECK = re.compile(r"^T[0-9]{1,2}$")     # an industry template's own breach checks
 
 
 def _text(v, where, out, max_len=200):
@@ -104,8 +107,10 @@ def check_page_plan(doc) -> list[str]:
             out.append(f"{w}: {p.get('id')} is always full")
 
     dets = doc.get("detectors") if isinstance(doc.get("detectors"), list) else []
-    if sorted(d.get("id") for d in dets if isinstance(d, dict)) != sorted(DETECTORS):
-        out.append(f"$.detectors: must list each detector once: {', '.join(DETECTORS)}")
+    ids = [d.get("id") for d in dets if isinstance(d, dict)]
+    if sorted(i for i in ids if i in DETECTORS) != sorted(DETECTORS) or len(ids) != len(set(ids)) \
+            or not all(TEMPLATE_CHECK.match(str(i)) for i in ids if i not in DETECTORS):
+        out.append(f"$.detectors: must list each detector once: {', '.join(DETECTORS)}, then any template checks (T1, T2 ...)")
     for i, d in enumerate(dets):
         w = f"$.detectors[{i}]"
         if not isinstance(d, dict):

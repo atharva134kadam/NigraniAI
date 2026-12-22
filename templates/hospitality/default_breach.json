@@ -31,6 +31,10 @@
     "retention_job_failed": {
       "text": "An erasure or retention job failed",
       "example": "retention_sweep_failed"
+    },
+    "register_exported": {
+      "text": "Staff exported the guest register or Form C details",
+      "example": "GUEST_REGISTER_EXPORTED"
     }
   },
   "detectors": [
@@ -243,6 +247,106 @@
         "Check Retention for customers whose erasure is now overdue"
       ],
       "ref": "DPDP Act 2023 \u00b7 s.8(7), s.12(3)"
+    },
+    {
+      "id": "T1",
+      "enabled": true,
+      "name": "Bulk read of guest ID records",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "match": [
+        {
+          "field": "db_table",
+          "op": "in",
+          "value": "public.booking_guests,booking_guests"
+        },
+        {
+          "field": "operation",
+          "op": "in",
+          "value": "SELECT,COPY"
+        }
+      ],
+      "measure": "sum",
+      "sum_field": "row_count",
+      "threshold": 50,
+      "window": {
+        "n": 10,
+        "unit": "minutes"
+      },
+      "group_by": "service",
+      "why": "50 or more rows of guest ID records read within 10 minutes. Guest registers hold ID numbers and nationality of everyone staying: a hotel rarely needs more than one booking's worth at a time. Needs database logs that record how many rows a query returned; with pgAudit or a MariaDB audit log only, the 'copied out' check covers bulk exports.",
+      "steps": [
+        "Find the query, the database login and where the data went",
+        "Revoke or rotate the login used",
+        "Work out whose guest ID records were read, and start the breach clock if it wasn't authorised"
+      ],
+      "ref": "DPDP Act 2023 \u00b7 s.8(5) (reasonable security safeguards), s.2(u)"
+    },
+    {
+      "id": "T2",
+      "enabled": true,
+      "name": "Guest ID records copied out of the database",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "match": [
+        {
+          "field": "db_table",
+          "op": "in",
+          "value": "public.booking_guests,booking_guests"
+        },
+        {
+          "field": "operation",
+          "op": "eq",
+          "value": "COPY"
+        }
+      ],
+      "measure": "count",
+      "threshold": 1,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "service",
+      "why": "A COPY of a table holding guest ID records is how pg_dump and \\copy export a whole table. The app itself never needs it, so treat each one as a possible exfiltration until a named person explains it.",
+      "steps": [
+        "Find who ran it, from where, and where the file went",
+        "If it wasn't an approved backup, revoke the login and start the breach clock"
+      ],
+      "ref": "DPDP Act 2023 \u00b7 s.8(5) (reasonable security safeguards), s.2(u)"
+    },
+    {
+      "id": "T3",
+      "enabled": true,
+      "name": "Guest register exported",
+      "category": "confidentiality",
+      "severity": "high",
+      "auto_open": false,
+      "source": "activity_logs",
+      "event": "register_exported",
+      "match": [
+        {
+          "field": "event",
+          "op": "eq",
+          "value": ""
+        }
+      ],
+      "measure": "count",
+      "threshold": 1,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "actor_ref",
+      "why": "The guest register (Form C details, ID numbers) left the system as a file. Reporting to the police is legitimate; anything else is a disclosure.",
+      "steps": [
+        "Confirm who exported it and for which report",
+        "Check the file went only to the registration authority"
+      ],
+      "ref": "DPDP Act 2023 \u00b7 s.8(5) (access control)"
     }
   ]
 }

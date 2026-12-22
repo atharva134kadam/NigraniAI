@@ -214,5 +214,101 @@
       "needs_legal_review": false
     }
   ],
-  "extra_detectors": []
+  "extra_detectors": [
+    {
+      "id": "T1",
+      "name": "Bulk read of student and parent records",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "table_pattern": "(^|_)students?$|guardians?$|(^|_)parents?$|parent_consents?$",
+      "match": [
+        {
+          "field": "operation",
+          "op": "in",
+          "value": "SELECT,COPY"
+        }
+      ],
+      "measure": "sum",
+      "sum_field": "row_count",
+      "threshold": 100,
+      "window": {
+        "n": 10,
+        "unit": "minutes"
+      },
+      "group_by": "service",
+      "why": "100 or more rows of student and parent records read within 10 minutes. Many of these are children (DPDP s.9): a teacher or support task needs one class, not the whole school. Needs database logs that record how many rows a query returned; with pgAudit or a MariaDB audit log only, the 'copied out' check covers bulk exports.",
+      "steps": [
+        "Find the query, the database login and where the data went",
+        "Revoke or rotate the login used",
+        "Work out whose student and parent records were read, and start the breach clock if it wasn't authorised"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5), s.9, s.2(u)"
+    },
+    {
+      "id": "T2",
+      "name": "Student and parent records copied out of the database",
+      "category": "confidentiality",
+      "severity": "critical",
+      "auto_open": true,
+      "source": "database_logs",
+      "table_pattern": "(^|_)students?$|guardians?$|(^|_)parents?$|parent_consents?$",
+      "match": [
+        {
+          "field": "operation",
+          "op": "eq",
+          "value": "COPY"
+        }
+      ],
+      "measure": "count",
+      "threshold": 1,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "service",
+      "why": "A COPY of a table holding student and parent records is how pg_dump and \\copy export a whole table. The app itself never needs it, so treat each one as a possible exfiltration until a named person explains it.",
+      "steps": [
+        "Find who ran it, from where, and where the file went",
+        "If it wasn't an approved backup, revoke the login and start the breach clock"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5), s.9, s.2(u)"
+    },
+    {
+      "id": "T3",
+      "name": "Exam recordings downloaded in bulk",
+      "category": "confidentiality",
+      "severity": "high",
+      "auto_open": false,
+      "source": "activity_logs",
+      "event": "exam_recording_downloaded",
+      "match": [
+        {
+          "field": "event",
+          "op": "eq",
+          "value": ""
+        }
+      ],
+      "measure": "count",
+      "threshold": 20,
+      "window": {
+        "n": 1,
+        "unit": "hours"
+      },
+      "group_by": "actor_ref",
+      "why": "Exam recordings show students' faces and homes, often children's. Downloading many in an hour is rarely part of reviewing one exam.",
+      "steps": [
+        "Confirm the reviewer's task",
+        "Check where the files went and delete copies outside the platform"
+      ],
+      "ref": "DPDP Act 2023 · s.8(5), s.9"
+    }
+  ],
+  "events": {
+    "exam_recording_downloaded": {
+      "text": "Staff downloaded a student's exam recording",
+      "example": "EXAM_RECORDING_DOWNLOADED"
+    }
+  }
 }
