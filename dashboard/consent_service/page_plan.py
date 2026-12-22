@@ -156,6 +156,8 @@ def build_plan(f: dict, computed_at: str, trigger: str) -> dict:
         consent_mapping, erasure_columns, activity_signals, retention_rules     true / false
         detectors     [{"id": "D1", "source": "activity_logs" | "database_logs"}], plus "event": what happened, for a
                       detector whose event the client hasn't named yet (e.g. "A staff member opened the full list")
+        schema_changes  open changes from the nightly re-scan (schema_watch.plan_facts): [{"pages": [...], "text"}].
+                      Each makes those pages Limited (part "schema_change") until the root user deals with it
     """
     who = f.get("people") or "people"
     src_text = {
@@ -225,5 +227,10 @@ def build_plan(f: dict, computed_at: str, trigger: str) -> dict:
                        if off_count else []))
     pages.append(_page("anomaly", [] if up["app_logs"] else [no_app]))
     pages += [_page(pid) for pid in ("ai", "iam", "usage", "readiness", "evidence", "account")]
+    for ch in f.get("schema_changes") or []:             # the database changed under the setup: Limited until confirmed
+        for pg in pages:
+            if pg["id"] in ch["pages"] and pg["id"] not in ALWAYS_FULL and pg["state"] != "unavailable":
+                pg["off"].append(_off("schema_change", ch["text"], "scan"))
+                pg["state"] = "limited"
     return {"version": VERSION, "computed_at": computed_at, "trigger": trigger, "sources": sources, "pages": pages,
             "detectors": detectors}

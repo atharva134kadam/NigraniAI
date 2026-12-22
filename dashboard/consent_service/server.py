@@ -67,6 +67,8 @@ import dpdp_baseline
 import log_store
 import setup_api
 import page_plan
+import db_scan
+import schema_watch
 import shop_db                       # after setup_api, which puts dashboard/ (the connectors package) on the path
 
 ROOT = Path(__file__).resolve().parent
@@ -339,6 +341,7 @@ def capability_facts(token):
         "retention_rules": bool(read_doc("retention").get("rules")),
         "detectors": [{"id": d["id"], "source": d.get("source"), **({"event": events.get(d["event"], {}).get("text") or d["event"]} if unmapped(d) else {})}
                       for d in breach.get("detectors") or []],
+        "schema_changes": schema_watch.plan_facts(rescan_report()) if not SETUP_MODE else [],
     }
 
 
@@ -347,7 +350,7 @@ def capabilities(token, force=False):
     with _caps_lock:
         if not force and _caps["value"] and time.time() - _caps["at"] < CAPS_TTL:
             return _caps["value"]
-    plan = page_plan.build_plan(capability_facts(token), now_iso(), "start" if not _caps["runs"] else "refresh")
+    plan = page_plan.build_plan(capability_facts(token), now_iso(), _caps.pop("next_trigger", None) or ("start" if not _caps["runs"] else "refresh"))
     problems = page_plan.check_page_plan(plan)
     if problems:
         sys.stderr.write(f"[consent] page plan breaks contract C7: {'; '.join(problems[:5])}\n")
@@ -3206,6 +3209,83 @@ def evidence_view(token):
 threading.Thread(target=_integrity_daily, daemon=True).start()
 
 
+# ---------------------------------------------------------------- nightly re-scan (schema_watch.py, plan item M2-4)
+# Once a day (after NIGRANI_RESCAN_HOUR, India time, default 2) the database is scanned again (db_scan.py: names,
+# types and a 200-value sample per table, values dropped) and compared with the entity map and the last confirmed
+# scan. Open changes make the affected pages Limited until the root user deals with them in Edit setup.
+RESCAN = schema_watch.Store(DATA / "setup" / "rescan")
+RESCAN_ON = os.getenv("NIGRANI_RESCAN", "1").strip() != "0"
+RESCAN_HOUR = int(os.getenv("NIGRANI_RESCAN_HOUR", "2") or 2)
+_rescan_lock = threading.Lock()
+
+
+def rescan_refs():
+    fm = read_doc("policy").get("field_map") or {}
+    return schema_watch.setup_refs(ENTITY_MAP, {k: fm.get(k) for k in ("notice_version", "consented_at")})
+
+
+def rescan_report(trigger=None):
+    latest = RESCAN.latest
+    return schema_watch.report(latest, RESCAN.baseline, rescan_refs(), RESCAN.confirmed, trigger or (latest or {}).get("trigger", "nightly"))
+
+
+def _rescan_changed():
+    with _caps_lock:                                  # the page plan is worked out again on the next request
+        _caps.update(value=None, next_trigger="nightly")
+
+
+def rescan_run(user, trigger="nightly"):
+    if SETUP_MODE or not DB.configured():
+        raise setup_api.SetupError("there is no client database to scan yet")
+    if not _rescan_lock.acquire(blocking=False):
+        raise setup_api.SetupError("a scan is already running")
+    try:
+        started = time.time()
+        with DB._lock:
+            DB._schema = None                        # read the tables afresh, not from the 5-minute cache
+        schema = DB.schema()
+        fks = DB.foreign_keys()
+        samples, est, errors = db_scan.read_samples(DB.conn, schema)
+        scan = setup_api.describe_schema(schema, fks, samples, est, errors)
+        del samples                                  # the sampled values go no further than the scan
+        snap = {**schema_watch.snapshot(scan, now_iso()), "trigger": trigger, "unreadable": scan["scan"]["tables_unreadable"]}
+        rep = RESCAN.save_scan(snap, lambda cur, base, ok: schema_watch.report(cur, base, rescan_refs(), ok, trigger))
+    finally:
+        _rescan_lock.release()
+    meter(user, "datamap.scans")
+    audit(user, "setup.rescan", f"{trigger}: {len(snap['tables'])} tables, {len(snap['personal'])} personal columns, "
+                                f"{len(rep['changes'])} change(s), {rep['open']} open, {time.time() - started:.1f} s")
+    _rescan_changed()
+    return {**rep, "history": RESCAN.history()[-14:]}
+
+
+def rescan_view():
+    return {**rescan_report(), "history": RESCAN.history()[-14:], "on": RESCAN_ON, "hour_ist": RESCAN_HOUR,
+            "baseline_at": (RESCAN.baseline or {}).get("at")}
+
+
+def rescan_confirm(user, body):
+    rep = rescan_report()
+    ids = [c["id"] for c in rep["changes"] if c["fix"] == "confirm"] if (body or {}).get("all") else list((body or {}).get("ids") or [])
+    done = RESCAN.confirm([str(i) for i in ids], rep)
+    audit(user, "setup.rescan_confirm", f"{len(done)} change(s) confirmed: " + ", ".join(done)[:250])
+    _rescan_changed()
+    return {**rescan_report(), "confirmed": done}
+
+
+def _rescan_nightly():
+    while True:
+        time.sleep(600)                              # also gives a fresh start time to settle first
+        try:
+            if RESCAN_ON and not SETUP_MODE and DB.configured() and schema_watch.due((RESCAN.latest or {}).get("at"), datetime.now(timezone.utc), RESCAN_HOUR):
+                rescan_run("system", "nightly")
+        except Exception as e:
+            sys.stderr.write(f"[consent] nightly re-scan failed: {type(e).__name__}: {e}\n")
+
+
+threading.Thread(target=_rescan_nightly, daemon=True).start()
+
+
 # ---------------------------------------------------------------- data map and record of processing (data/datamap.json)
 # Builds a live map of personal data: which tables hold it (column names classified), which services
 # read and write it (from NigraniAI's database_logs), which purposes cover it (the consent policy and
@@ -4737,7 +4817,8 @@ ROUTE_ACTIONS = [
     ("POST", r"/api/breach/signals/\w+/\w+", "breach:TriageSignal"),
     ("POST", r"/api/incidents", "breach:CreateIncident"),
     ("PUT", r"/api/incidents/BR-[\w-]+", "breach:UpdateIncident"),
-    ("GET", r"/api/setup/(state|templates|log-status|events|versions)", "setup:Read"),
+    ("GET", r"/api/setup/(state|templates|log-status|events|versions|rescan)", "setup:Read"),
+    ("POST", r"/api/setup/rescan(/confirm)?", "setup:Write"),
     ("POST", r"/api/setup/(test-db|discover|activate|dry-run|apply|rollback)", "setup:Write"),
     ("POST", r"/api/setup/paths", "setup:Read"),
     ("PUT", r"/api/setup/draft", "setup:Write"),
@@ -5151,6 +5232,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, setup_rollback(user, self.body()))
             if method == "GET" and p == "/api/setup/versions":
                 return self.send(200, setup_versions())
+            if method == "GET" and p == "/api/setup/rescan":
+                return self.send(200, rescan_view())
+            if method == "POST" and p == "/api/setup/rescan":
+                return self.send(200, rescan_run(user, "manual"))
+            if method == "POST" and p == "/api/setup/rescan/confirm":
+                return self.send(200, rescan_confirm(user, self.body()))
             return self.send(404, {"error": "no such setup route"})
         except (setup_api.SetupError, client_config.ConfigError, json.JSONDecodeError) as e:
             return self.send(400, {"error": str(e)})
