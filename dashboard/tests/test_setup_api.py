@@ -63,6 +63,20 @@ class Connecting(unittest.TestCase):
             with self.assertRaises(sa.SetupError):
                 sa.connector_settings(bad)
 
+    def test_supabase_login_is_preferred_over_the_api(self):
+        login = "postgresql://nigrani_reader.abc:pw@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+        for body in ({"kind": "supabase", "db_url": login}, {"kind": "supabase", "url": login},
+                     {"kind": "supabase", "db_url": login, "supabase_url": "https://abc.supabase.co", "service_key": "k"}):
+            self.assertEqual(sa.connector_settings(body), {"DB_KIND": "supabase", "DB_URL": login}, body)
+        with self.assertRaises(sa.SetupError):
+            sa.connector_settings({"kind": "supabase", "db_url": "https://abc.supabase.co"})
+        d = {"client": {"database": {"env_prefix": "SHOP_", "kind": "supabase"}}}
+        self.assertEqual(sa.env_updates(d, Path("/x/clients/hotel"), Path("/x/dashboard"), {"DB_KIND": "supabase", "DB_URL": login}),
+                         {"NIGRANI_CLIENT_DIR": "../clients/hotel", "SHOP_DB_KIND": "supabase", "SHOP_DB_URL": login})
+        self.assertIn("SHOP_DB_URL=<the read-only connection URL you tested>", sa.env_lines(d, Path("/x/c"), Path("/x/d")))
+        self.assertIn("SHOP_SUPABASE_SERVICE_KEY=<the key you tested>", sa.env_lines(d, Path("/x/c"), Path("/x/d"), supabase_api=True))
+        self.assertNotIn("pw", sa._scrub(f"could not connect to {login}", {"DB_URL": login}))
+
     def test_errors_never_echo_passwords(self):
         s = {"DB_KIND": "postgres", "DB_URL": "postgresql://reader:hunter2@db/clinic"}
         self.assertNotIn("hunter2", sa._scrub("could not connect to postgresql://reader:hunter2@db/clinic", s))

@@ -284,6 +284,9 @@ class SupabaseConnector(Connector):
             values = ",".join(self._literal(v) for v in value)
             return f"in.({values})"
 
+        if operator == "ends_with":
+            return "like." + self._literal("*" + value)
+
         return f"{operator}.{self._literal(value)}"
 
     def _build_where(self, table, where):

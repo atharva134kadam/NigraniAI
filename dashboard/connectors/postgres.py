@@ -60,6 +60,9 @@ class PostgresConnector(SQLConnector):
     def _quote(self, identifier: str) -> str:
         return '"' + identifier.replace('"', '""') + '"'
 
+    def _as_text(self, column_sql: str) -> str:
+        return f"CAST({column_sql} AS TEXT)"
+
     def _qualified(self, table: str) -> str:
         return self._quote(self.schema_name) + "." + self._quote(table)
 

@@ -35,7 +35,9 @@ const Setup = (() => {
   const ST = () => (S.edit ? STEPS.filter((x) => x.id !== "retention").map((x) => (x.id === "review" ? { ...x, title: "Review & apply" } : x)) : STEPS);
   // [field name sent to the server, label, placeholder, input type]
   const DB_KINDS = [
-    { value: "supabase", label: "Supabase", fields: [["supabase_url", "Project URL", "https://<project>.supabase.co", "url"], ["service_key", "Read-only key", "", "password"]] },
+    { value: "supabase", label: "Supabase", modes: [
+      { value: "login", label: "Read-only database login (recommended)", fields: [["db_url", "Session pooler URL", "postgresql://nigrani_reader.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres", "password"]] },
+      { value: "api", label: "API key (can't be limited to reading)", fields: [["supabase_url", "Project URL", "https://<project>.supabase.co", "url"], ["service_key", "API key", "", "password"]] }] },
     { value: "postgres", label: "PostgreSQL", fields: [["url", "Connection URL", "postgresql://user:password@host:5432/database", "password"]] },
     { value: "mysql", label: "MySQL", fields: [["url", "Connection URL", "mysql://user:password@host:3306/database", "password"]] },
   ];
@@ -297,10 +299,17 @@ const Setup = (() => {
           <button type="button" class="btn primary" data-act="test">Test connection</button>
           <span id="testResult" class="test-result${S.readOnly ? " ok" : ""}" ${S.readOnly ? "" : "hidden"}>${S.readOnly ? "✓ Connected, read-only" : ""}</span>
         </div>
-        <div id="ackBox" class="readonly-help" ${S.conn?.kind === "supabase" && S.connOk && !S.readOnly ? "" : "hidden"}>
+        <div id="ackBox" class="readonly-help" ${S.conn?.kind === "supabase" && S.conn.sb_mode === "api" && S.connOk && !S.readOnly ? "" : "hidden"}>
           <h4>Supabase keys can't be limited to reading</h4>
           <p>NigraniAI only ever reads your database: it sends GET requests only, and never stores the key outside this copy's <code>.env</code>.</p>
           <label class="radio"><input type="checkbox" id="ackFull" ${S.ack ? "checked" : ""}><span>I understand; use this key, read-only by NigraniAI's own rule</span></label>
+        </div>
+        <div id="rlsHelp" class="readonly-help" hidden>
+          <h4>Some tables look empty to this login</h4>
+          <p id="rlsText"></p>
+          <p>This SQL lets only this login read them; nobody else's access changes. Run it in the Supabase SQL editor, then test again:</p>
+          <pre id="rlsSql"></pre>
+          <button type="button" class="btn ghost" data-act="copy-fix">Copy SQL</button>
         </div>
         <div id="readOnlyHelp" class="readonly-help" hidden>
           <h4>This database user can write</h4>
@@ -590,10 +599,16 @@ Content-Type: application/x-ndjson</pre>
     </div>`;
   }
 
-  function renderDbFields(kind) {
+  function renderDbFields(kind, mode) {
     const wrap = $("dbFields");
     const k = DB_KINDS.find((x) => x.value === kind);
-    wrap.innerHTML = !k ? "" : k.fields.map(([name, label, ph, type]) =>
+    if (!k) { wrap.innerHTML = ""; return; }
+    // Supabase: a read-only database login (recommended) or an API key.
+    const m = k.modes ? (k.modes.find((x) => x.value === (mode || (S.conn?.kind === kind && S.conn.sb_mode))) || k.modes[0]) : null;
+    const fields = m ? m.fields : k.fields;
+    wrap.innerHTML = (m ? `<div class="field"><label>How NigraniAI signs in</label>${k.modes.map((x) =>
+        `<label class="radio"><input type="radio" name="sb_mode" value="${x.value}" ${x === m ? "checked" : ""}><span>${esc(x.label)}</span></label>`).join("")}</div>` : "")
+      + fields.map(([name, label, ph, type]) =>
       `<div class="field"><label>${label}</label><input type="${type}" name="${name}" value="${esc(S.conn?.kind === kind ? S.conn[name] || "" : "")}" placeholder="${esc(ph)}" required autocomplete="off" spellcheck="false"></div>`).join("");
   }
 
@@ -1063,9 +1078,10 @@ Content-Type: application/x-ndjson</pre>
       if (p) { const was = p.id; p.id = slug(singular()); renamePerson(was, p.id); }   // the main person's id follows the word
     } else if (id === "connect") {
       if (!formData("connectForm")) return false;
-      const supabaseOk = S.conn?.kind === "supabase" && S.connOk && S.ack;
+      const apiKey = S.conn?.kind === "supabase" && S.conn.sb_mode === "api";
+      const supabaseOk = apiKey && S.connOk && S.ack;
       if (S.readOnly !== true && !supabaseOk) {
-        showError(S.conn?.kind === "supabase" && S.connOk ? "Confirm that NigraniAI only reads with this key, or use a read-only database user."
+        showError(apiKey && S.connOk ? "Confirm that NigraniAI only reads with this key, or use a read-only database user."
                                                          : "Test the connection with a read-only user first.");
         return false;
       }
@@ -1188,14 +1204,23 @@ Content-Type: application/x-ndjson</pre>
       S.readOnly = res.read_only === true;
       S.connOk = !!res.ok;
       S.ack = false;
-      $("ackBox").hidden = !(f_kind() === "supabase" && res.ok && !S.readOnly);
+      $("ackBox").hidden = !(f_kind() === "supabase" && S.conn.sb_mode === "api" && res.ok && !S.readOnly);
       el.hidden = false;
       el.className = `test-result ${res.ok && S.readOnly ? "ok" : "bad"}`;
       el.textContent = !res.ok ? `✗ ${(res.problems || []).join(" ") || "Could not connect"}`
         : S.readOnly ? "✓ Connected, read-only" : res.read_only === false ? "✗ Connected, but this user can write"
         : `? Connected, but read-only access could not be confirmed. ${(res.problems || []).join(" ")}`;
-      $("readOnlyHelp").hidden = res.read_only !== false || f_kind() === "supabase";
+      const apiKey = f_kind() === "supabase" && S.conn.sb_mode === "api";
+      $("readOnlyHelp").hidden = res.read_only !== false || apiKey;
       if (res.read_only === false) $("roSql").textContent = res.read_only_sql || "";
+      // Supabase login: tables whose rows this login can't see (row-level security, or no read permission).
+      const hidden = (res.tables_blocked || []).filter((x) => x.why !== "unknown");
+      $("rlsHelp").hidden = !(res.ok && res.fix_sql && hidden.length);
+      if (!$("rlsHelp").hidden) {
+        $("rlsText").textContent = `${hidden.length} table${hidden.length === 1 ? "" : "s"} (${hidden.slice(0, 6).map((x) => x.table).join(", ")}${hidden.length > 6 ? ", …" : ""}) ` +
+          "would show no rows: Supabase's row-level security or a missing permission hides them from this login. Pages would wrongly say there is nothing there.";
+        $("rlsSql").textContent = res.fix_sql;
+      }
       if (S.readOnly) S.discover = null;          // a new connection: discover again
     } catch (e) { S.readOnly = null; el.hidden = true; showError(e.message); }
     finally { setBusy(false); }
@@ -1348,6 +1373,7 @@ Content-Type: application/x-ndjson</pre>
       if (act === "back") return back();
       if (act === "test") return testConnection();
       if (act === "copy-sql") return copy("roSql");
+      if (act === "copy-fix") return copy("rlsSql");
       if (act === "copy-env") return copy("envLines");
       if (act === "rediscover") { S.prevScan = S.discover; S.discover = null; return render(); }
       if (act === "scan-add") {
@@ -1393,6 +1419,7 @@ Content-Type: application/x-ndjson</pre>
       const t = e.target;
       if (t.id === "ackFull") { S.ack = t.checked; return; }
       if (t.id === "dbKind") { S.readOnly = null; S.connOk = false; return renderDbFields(t.value); }
+      if (t.name === "sb_mode") { S.readOnly = null; S.connOk = false; S.ack = false; return renderDbFields("supabase", t.value); }
       if (t.closest("#connectForm")) { S.readOnly = null; S.connOk = false; S.ack = false; return; }   // changed settings must be tested again
       if (t.dataset.cat !== undefined) {                                  // Scan review: a column's category
         const [tb, c] = t.dataset.cat.split("|");
