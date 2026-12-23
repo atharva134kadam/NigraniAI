@@ -65,6 +65,7 @@ for _stream in (sys.stdout, sys.stderr):
 import client_config
 import dpdp_baseline
 import log_store
+import log_service
 import setup_api
 import page_plan
 import db_scan
@@ -4848,7 +4849,7 @@ ROUTE_ACTIONS = [
     ("PUT", r"/api/incidents/BR-[\w-]+", "breach:UpdateIncident"),
     ("GET", r"/api/setup/(state|templates|log-status|events|versions|rescan)", "setup:Read"),
     ("POST", r"/api/setup/rescan(/confirm)?", "setup:Write"),
-    ("POST", r"/api/setup/(test-db|discover|activate|dry-run|apply|rollback)", "setup:Write"),
+    ("POST", r"/api/setup/(test-db|discover|activate|dry-run|apply|rollback|log-key)", "setup:Write"),
     ("POST", r"/api/setup/(paths|audit-guide)", "setup:Read"),
     ("PUT", r"/api/setup/draft", "setup:Write"),
 ]
@@ -5114,6 +5115,9 @@ def setup_activate(user, body=None):
                 raise setup_api.SetupError("not activated: this database login can write; confirm on Connect database that NigraniAI only reads")
         target = setup_api.write_client(Path(CLIENT_CFG["dir"]).parent, draft, sets)
         d["activated"] = {"at": now_iso(), "by": user, "client_dir": str(target)}
+        logs = _register_logs(user, draft["client"]["client_id"], draft["client"]["logs"]["source"], draft["log_mapping"])
+        if logs.get("key_hint"):
+            d["activated"]["log_service"] = {"at": now_iso(), "key_hint": logs["key_hint"]}
         write_tracked(SETUP_DIR / "draft.json", json.dumps(d, indent=1))
         if settings:
             updates = setup_api.env_updates(draft, target, ROOT.parent, settings)
@@ -5124,13 +5128,96 @@ def setup_activate(user, body=None):
     rel = os.path.relpath(target, ROOT.parent)
     if settings:                                   # start again as the new client (same process id, fresh state)
         _restart_soon()
-        return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1, "restarting": True,
+        return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1, "restarting": True, "log_service": logs,
                 "next": "The connection was saved in this copy's .env; the service is restarting as the new client."}
-    return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1,
+    return {"activated": True, "client_dir": rel.replace(os.sep, "/"), "version": 1, "log_service": logs,
             "env_lines": setup_api.env_lines(draft, target, ROOT.parent,
                                              supabase_api=bool(((body or {}).get("connection") or {}).get("service_key"))),
             "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start "
                     "its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."}
+
+
+def _register_logs(user, cid, source, mapping):
+    """Activate: register the client with the log service, so its key works at once. Returns what the wizard
+    shows: {"state": "registered", key, key_hint, ingest_url} (the key once, kept nowhere), "updated" (the
+    client already existed: mapping updated, key unchanged), "manual" (the admin API isn't set up: keygen by
+    hand), "failed" (with the reason; the client folder is written anyway and Connect logs can try again) or
+    "not_used" (logs aren't sent to the log service)."""
+    if source != "log_service":
+        return {"state": "not_used"}
+    if not log_service.enabled():
+        return {"state": "manual", "problems": log_service.problems()}
+    try:
+        r = log_service.register(cid, mapping)
+    except log_service.LogServiceError as e:
+        audit(user, "setup.log_service", f"registering {cid} failed: {e}")
+        return {"state": "failed", "error": str(e)}
+    if r.get("key"):
+        audit(user, "setup.log_service", f"registered {cid} with the log service (key ending {r.get('key_hint')})")
+        return {"state": "registered", **log_service.key_reply(r)}
+    audit(user, "setup.log_service", f"{cid} was already registered; its log mapping was updated, key unchanged")
+    return {"state": "updated", "key_hint": r.get("key_hint"), "ingest_url": log_service.settings()["ingest_url"]}
+
+
+def _log_target():
+    """The client the log-key actions are for, its log source and its current mapping."""
+    if SETUP_MODE:
+        d = _setup_json("draft.json")
+        if not d or not d.get("activated"):
+            raise setup_api.SetupError("activate the setup first; the client is registered with the log service on Activate")
+        draft = setup_api.normalise_draft(d)
+        return draft["client"]["client_id"], draft["client"]["logs"]["source"], draft["log_mapping"]
+    mapping = setup_api.folder_files(CLIENT_CFG["dir"]).get("log-mapping.json") or {}
+    return CLIENT_ID, CLIENT["logs"]["source"], mapping
+
+
+def setup_log_key(user, body):
+    """POST /api/setup/log-key {action}: connect (register again, e.g. after a failure), new_key, disable, enable.
+    A key in the reply is shown once and kept nowhere."""
+    action = str((body or {}).get("action") or "")
+    if action not in ("connect", "new_key", "disable", "enable"):
+        raise setup_api.SetupError("action must be connect, new_key, disable or enable")
+    cid, source, mapping = _log_target()
+    if source != "log_service":
+        raise setup_api.SetupError("this client's logs don't go to the log service (Logs step)")
+    if not log_service.enabled():
+        raise setup_api.SetupError("this copy of NigraniAI can't reach the log service's admin API: set NIGRANI_LOG_SERVICE_ADMIN_URL "
+                                   "and NIGRANI_LOG_SERVICE_ADMIN_TOKEN, or make the key by hand with keygen")
+    try:
+        if action == "connect":
+            r = log_service.register(cid, mapping)
+            audit(user, "setup.log_service", f"{cid}: " + (f"registered (key ending {r.get('key_hint')})" if r.get("key") else "mapping sent again, key unchanged"))
+            return {"action": action, "client_id": cid, "created": bool(r.get("key")), **log_service.key_reply(r)}
+        if action == "new_key":
+            r = log_service.new_key(cid)
+            audit(user, "setup.log_service", f"{cid}: new key (ending {r.get('key_hint')}); the old key no longer works")
+            return {"action": action, "client_id": cid, **log_service.key_reply(r)}
+        log_service.set_enabled(cid, action == "enable")
+        audit(user, "setup.log_service", f"{cid}: logs {'accepted again' if action == 'enable' else 'no longer accepted'}")
+        return {"action": action, "client_id": cid, "enabled": action == "enable"}
+    except log_service.LogServiceError as e:
+        audit(user, "setup.log_service", f"{cid}: {action} failed: {e}")
+        raise setup_api.SetupError(str(e))
+
+
+def _push_log_mapping(user, current, new):
+    """Edit setup and rollback: send a changed log mapping to the log service before the folder changes, so the
+    two never disagree. A refusal stops the change (nothing is written). Returns the key reply when the client
+    was new to the log service (e.g. its logs were just switched to it), else None."""
+    if ((new.get("client.json") or {}).get("logs") or {}).get("source") != "log_service":
+        return None
+    was = ((current.get("client.json") or {}).get("logs") or {}).get("source")
+    if was == "log_service" and current.get("log-mapping.json") == new.get("log-mapping.json"):
+        return None
+    if not log_service.enabled():
+        return None                                # the manual way: copy log-mapping.json to the log service by hand
+    cid = (new.get("client.json") or {}).get("client_id") or CLIENT_ID
+    try:
+        r = log_service.register(cid, new.get("log-mapping.json") or {})
+    except log_service.LogServiceError as e:
+        raise setup_api.SetupError(f"not changed: the log service didn't take the new log mapping: {e}")
+    audit(user, "setup.log_service", f"{cid}: log mapping sent" + (f"; registered (key ending {r.get('key_hint')})" if r.get("key") else ""))
+    return log_service.key_reply(r) if r.get("key") else None
 
 
 def _restart_soon():
@@ -5161,6 +5248,7 @@ def setup_apply(user, body):
         policy, dm = read_doc("policy"), read_datamap()["config"]
         before = set(setup_api.rules_to_review(ENTITY_MAP, policy, dm))     # gaps that were there already aren't news
         review = [x for x in setup_api.rules_to_review(setup_api.entity_view(draft), policy, dm) if x not in before]
+        log_key = _push_log_mapping(user, current, new)
         _keep_first_version(current, user)
         setup_api.write_folder(CLIENT_CFG["dir"], new, client_config.templates_dir(CLIENT_CFG))
         note = str((body or {}).get("note") or "").strip()[:200] or "Edit setup"
@@ -5168,7 +5256,8 @@ def setup_apply(user, body):
         (SETUP_DIR / DRAFT_FILE).unlink(missing_ok=True)
     audit(user, "setup.apply", f"version {entry['version']}: {len(entry['changes'])} changes; restarting")
     _restart_soon()
-    return {"applied": True, "version": entry["version"], "changes": entry["changes"], "review": review, "restarting": True}
+    return {"applied": True, "version": entry["version"], "changes": entry["changes"], "review": review, "restarting": True,
+            **({"log_key": log_key} if log_key else {})}
 
 
 def setup_versions():
@@ -5189,11 +5278,13 @@ def setup_rollback(user, body):
         if n == index[-1]["version"]:
             raise setup_api.SetupError(f"version {n} is the current one")
         files = setup_api.folder_files(VERSIONS_DIR / str(n))
+        log_key = _push_log_mapping(user, setup_api.folder_files(CLIENT_CFG["dir"]), files)
         setup_api.write_folder(CLIENT_CFG["dir"], files, client_config.templates_dir(CLIENT_CFG))
         entry = setup_api.save_version(VERSIONS_DIR, files, {"by": user, "note": f"Rolled back to version {n}", "restored": n})
     audit(user, "setup.rollback", f"to version {n}, now version {entry['version']}; restarting")
     _restart_soon()
-    return {"rolled_back": True, "version": entry["version"], "changes": entry["changes"], "restarting": True}
+    return {"rolled_back": True, "version": entry["version"], "changes": entry["changes"], "restarting": True,
+            **({"log_key": log_key} if log_key else {})}
 
 
 def log_status(token):
@@ -5204,9 +5295,15 @@ def log_status(token):
     if SETUP_MODE and _setup_json(DRAFT_FILE):
         c = setup_api.normalise_draft(_setup_json(DRAFT_FILE))["client"]
         cid, source = c["client_id"] or cid, c["logs"]["source"]
+    service = _log_service_status(cid) if source == "log_service" else None
     if source == "log_service" and not log_store.enabled():   # sent to the log service, but this copy can't read ClickHouse
-        return {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": False,
-                "last_line_at": None, "lines_24h": 0}
+        out = {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": False,
+               "last_line_at": None, "lines_24h": 0, "log_service": service}
+        if service and service.get("registered"):          # the log service's own counts prove lines arrive
+            times = [t for t in (service.get("last_accepted_at"), service.get("last_test_at")) if t]
+            out.update(readable=True, counted_by="log_service", last_line_at=max(times) if times else None,
+                       lines_24h=None, lines_since_start=service["accepted"] + service["accepted_test"])
+        return out
     if log_store.enabled():
         # The wizard's sample lines (?test=1) count here: they are what proves the key and address work.
         last, n = [], 0
@@ -5222,7 +5319,26 @@ def log_status(token):
         with urllib.request.urlopen(req, timeout=20) as r:
             n = int((r.headers.get("Content-Range") or "*/0").rsplit("/", 1)[-1] or 0)
     return {"source": source, "store": log_store.settings()["store"], "client_id": cid, "readable": True,
-            "last_line_at": last[0]["logged_at"] if last else None, "lines_24h": n}
+            "last_line_at": last[0]["logged_at"] if last else None, "lines_24h": n,
+            **({"log_service": service} if service is not None else {})}
+
+
+def _log_service_status(cid):
+    """What the log service says about this client: on/off, the key's last 4 characters, lines since it started.
+    {"configured": False} when the admin API isn't set up here; {"registered": False} when it doesn't know the
+    client; {"error": …} when it can't be reached. Never the key."""
+    if not log_service.enabled():
+        return {"configured": False, "problems": log_service.problems()}
+    base = {"configured": True, "ingest_url": log_service.settings()["ingest_url"]}
+    try:
+        st = log_service.status(cid)
+    except log_service.LogServiceError as e:
+        return {**base, "error": str(e)}
+    if st is None:
+        return {**base, "registered": False}
+    keep = ("enabled", "key_hint", "key_created_at", "accepted", "accepted_test", "rejected", "last_accepted_at",
+            "last_test_at", "last_reject_reason", "rate_limit_per_sec")
+    return {**base, "registered": True, **{k: st.get(k) for k in keep}}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -5294,6 +5410,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, setup_apply(user, self.body()))
             if method == "POST" and p == "/api/setup/rollback":
                 return self.send(200, setup_rollback(user, self.body()))
+            if method == "POST" and p == "/api/setup/log-key":
+                return self.send(200, setup_log_key(user, self.body()))
             if method == "GET" and p == "/api/setup/versions":
                 return self.send(200, setup_versions())
             if method == "GET" and p == "/api/setup/rescan":
@@ -5353,6 +5471,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == "/api/health":
             return self.send(200, {"ok": True, "shop_configured": DB.configured(), "log_store": log_store.settings()["store"],
                                    "log_tables": [t for t in log_store.TABLES if clickhouse_reads(t)],
+                                   "log_service_admin": log_service.enabled() and not log_service.problems(),
                                    "setup_required": SETUP_MODE})
         if path.path == "/api/billing":
             return self.billing("GET", path.path)
@@ -5881,6 +6000,10 @@ def main():
     missing = [k for k, v in needed.items() if not v]
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
+    for p in log_service.problems():
+        print(f"[consent] log service admin API: {p}; clients are registered by hand (keygen) until it is fixed", flush=True)
+    if log_service.enabled() and not log_service.problems():
+        print(f"[consent] log service admin API at {log_service.settings()['url']}: Activate registers clients there", flush=True)
     if SETUP_MODE:
         print(f"[consent] no client folder at {CLIENT_CFG['dir']}: starting in SETUP MODE. Sign in as the root user "
               f"({ROOT_EMAIL}) and open Setup; only sign-in and the wizard work until a client is activated.", flush=True)

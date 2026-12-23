@@ -979,9 +979,10 @@ refused to everyone else, whatever their policies say.
 | `GET /api/setup/events` | the events detectors D5 and D7 watch, with the names the draft gives them so far |
 | `PUT /api/setup/draft` | saves the draft → `{saved, baseline: {ok, issues}, problems}`: names that don't exist in the database, client folder rules, anything weaker than the template's legal floor |
 | `POST /api/setup/dry-run` | the connection again → every page's reads run once on the real data with the saved draft (counts only), and the page plan activation would give |
-| `POST /api/setup/activate` | only when there are no problems: writes `clients/<id>/` (the three client files and the four starting rule sets) and returns the `.env` lines to add |
-| `GET /api/setup/log-status` | `{source, last_line_at, lines_24h}` |
-| `POST /api/setup/apply` | **Edit setup** (a copy that is set up): the saved edit becomes the client folder as a new version, then the service restarts; returns what changed and which rule pages to review |
+| `POST /api/setup/activate` | only when there are no problems: writes `clients/<id>/` (the three client files and the four starting rule sets) and returns the `.env` lines to add. For logs sent to the log service it also registers the client there (`log_service`: `{state: "registered", key, key_hint, ingest_url}`; the key is in this reply only, or `updated`, `manual`, `failed` with the reason, `not_used`) |
+| `POST /api/setup/log-key` | `{action}`: `connect` (register again, e.g. after a failure), `new_key` (the old key stops working), `disable`, `enable`. A key in the reply is shown once and kept nowhere |
+| `GET /api/setup/log-status` | `{source, last_line_at, lines_24h}`; for the log service also `log_service` (registered, on/off, the key's last 4 characters, lines since it started) so arrival shows even without `LOG_STORE=clickhouse` |
+| `POST /api/setup/apply` | **Edit setup** (a copy that is set up): the saved edit becomes the client folder as a new version, then the service restarts; returns what changed and which rule pages to review. A changed log mapping is sent to the log service first; if it refuses or can't be reached, nothing changes. `log_key` when the client was new to it |
 | `GET /api/setup/versions` | **Edit setup:** every version of the client folder (kept in `data/setup/versions/`), with what changed |
 | `POST /api/setup/rollback` | **Edit setup:** `{version}` → that version back, recorded as a new version; the service restarts |
 
@@ -1048,6 +1049,8 @@ checks the folder rules; `tests/test_templates.py` checks every template and tha
 | `<prefix>DB_URL` | for PostgreSQL / MySQL | a read-only login: `postgresql://user:password@host:5432/db` or `mysql://…`. Every page reads through `connectors/` |
 | `LOG_STORE` | no (`supabase`) | where the logs are read from: `supabase` or `clickhouse` (see §11; with `clickhouse`, database activity too for a client on the log service) |
 | `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | with `LOG_STORE=clickhouse` | the ClickHouse filled by `log-service/` (default `http://localhost:8123`, `nigrani`) |
+| `NIGRANI_LOG_SERVICE_ADMIN_URL`, `NIGRANI_LOG_SERVICE_ADMIN_TOKEN` | no | the log service's admin API (same server, e.g. `http://127.0.0.1:8096`) and its `NIGRANI_ADMIN_TOKEN`. With them, Activate and Edit setup register the client and its log mapping there and show its API key once; without them, keys are made by hand with `keygen` |
+| `NIGRANI_LOG_SERVICE_INGEST_URL` | no (`http://localhost:8095/ingest`) | the address the client's apps send logs to, shown with the key |
 | `CENTRAL_URL`, `CENTRAL_ANON_KEY`, `CENTRAL_CLIENT_KEY` | optional central reporting | where this copy sends its health summary, and its key |
 | `CENTRAL_REPORT_MINUTES` | no (15) | how often this copy reports to the provider |
 | `CONSENT_PORT`, `CONSENT_ALLOWED_ORIGINS` | no | `8091` · browser origins (default `http://localhost:8090`) |
