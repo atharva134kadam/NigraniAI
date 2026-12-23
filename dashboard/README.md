@@ -1033,6 +1033,23 @@ and side by side with a fresh copy of the hand-built ShopSmart it gives the same
 `--compare` shows any difference, so a change can prove it kept ShopSmart's results. `tests/test_client_config.py`
 checks the folder rules; `tests/test_templates.py` checks every template and that each client's holds exist in its template; `tests/test_setup_api.py` checks the setup API (`SETUP_TEST_DB=1` also against `test-apps/clinic`).
 
+**End-to-end: the wizard connects logging by itself.** `tests/e2e/wizard_logs_e2e.py` starts, in a temporary
+folder, the log service, a stand-in for Supabase's log API and a copy of this dashboard in setup mode, then walks
+the whole path in about a minute (38 checks):
+- Activate registers the client and shows its key once.
+- Lines sent with the key reach ClickHouse, masked, and the dashboard counts them.
+- A Supabase token file is picked up and the project's logs are fetched.
+- New key, off and on all work, and a restart of the log service keeps everything.
+- Edit setup and rollback change the log service's settings.
+
+It then removes everything it made. The shop database is never read.
+
+```bash
+cd log-service && docker compose up -d && mvn -q -DskipTests package && cd ..
+NIGRANI_EMAIL=<root user> NIGRANI_PASSWORD=<password> \
+  dashboard/consent_service/.pii-venv/bin/python dashboard/tests/e2e/wizard_logs_e2e.py --env dashboard/.env
+```
+
 ### `.env` (server only)
 
 | Key | Required | Meaning |
