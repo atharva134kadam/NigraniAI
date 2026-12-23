@@ -20,11 +20,18 @@ if [[ ! -f .env ]]; then
     -e "s/^NIGRANI_KAFKA_PASSWORD=.*/NIGRANI_KAFKA_PASSWORD=$(rand)/" \
     -e "s/^KAFKA_TLS_KEY_PASSWORD=.*/KAFKA_TLS_KEY_PASSWORD=$(rand)/" \
     -e "s/^NIGRANI_CLICKHOUSE_PASSWORD=.*/NIGRANI_CLICKHOUSE_PASSWORD=$(rand)/" \
-    -e "s/^NIGRANI_METRICS_TOKEN=.*/NIGRANI_METRICS_TOKEN=$(rand)/" .env
+    -e "s/^NIGRANI_METRICS_TOKEN=.*/NIGRANI_METRICS_TOKEN=$(rand)/" \
+    -e "s/^NIGRANI_ADMIN_TOKEN=.*/NIGRANI_ADMIN_TOKEN=$(rand)/" .env
   rm -f .env.bak
   echo "wrote deploy/.env with new random passwords"
 else
   echo "deploy/.env already exists; kept"
+fi
+# an .env made before the admin API existed: add its token once
+if ! grep -q '^NIGRANI_ADMIN_TOKEN=.' .env; then
+  sed -i.bak '/^NIGRANI_ADMIN_TOKEN=/d' .env && rm -f .env.bak
+  echo "NIGRANI_ADMIN_TOKEN=$(rand)" >> .env
+  echo "added NIGRANI_ADMIN_TOKEN to deploy/.env"
 fi
 KEY_PASSWORD=$(grep '^KAFKA_TLS_KEY_PASSWORD=' .env | cut -d= -f2-)
 [[ -n "$KEY_PASSWORD" ]] || { echo "KAFKA_TLS_KEY_PASSWORD is empty in deploy/.env" >&2; exit 1; }

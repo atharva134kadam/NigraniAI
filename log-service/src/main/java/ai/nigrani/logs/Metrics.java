@@ -64,6 +64,11 @@ public final class Metrics {
         READ.put(key(name, labels), value);
     }
 
+    /** Stop showing a gauge (a client's puller that was stopped). */
+    public static void unread(String name, String... labels) {
+        READ.remove(key(name, labels));
+    }
+
     /** One counter's value now (for tests); 0 if it was never added to. */
     static long value(String name, String... labels) {
         LongAdder a = COUNTERS.get(key(name, labels));

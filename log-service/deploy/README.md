@@ -8,6 +8,7 @@ setup (`../docker-compose.yml`) in four ways:
 | Kafka | no encryption, no sign-in, port 9092 on the computer | TLS plus a password (SASL_SSL), reachable only inside Docker |
 | ClickHouse | password `nigrani-local` | a random password from `.env` |
 | `/metrics` | open on localhost | needs `NIGRANI_METRICS_TOKEN` from outside the container |
+| Admin API (adds clients) | on if `NIGRANI_ADMIN_TOKEN` is set | `NIGRANI_ADMIN_TOKEN` from `.env`; port 8096 on this server's loopback only, for the dashboard |
 | Archive | files on this computer | files on this computer **plus a copy in S3** (optional) |
 
 With `NIGRANI_PRODUCTION=1` (set in `docker-compose.prod.yml`), the log service refuses to start if any laptop
@@ -29,9 +30,9 @@ setting is still in use. It lists each one it finds.
 ```bash
 git clone <this repo> nigrani && cd nigrani/log-service
 
-# 1. client keys (kept out of git); see ../README.md section 3
-cp config/clients.example.json config/clients.json
-docker run --rm $(docker build -q .) keygen <client_id>      # prints the key for the client and the line for clients.json
+# 1. the client folder: the admin API writes clients.json and mappings/ here, as the container's user (uid 10001)
+mkdir -p config/mappings && sudo chown -R 10001 config
+#    clients come from the dashboard's setup wizard (admin API); by hand instead, see ../README.md section 3
 
 # 2. passwords and certificates (once; never overwrites)
 cd deploy && ./make-secrets.sh
@@ -122,7 +123,7 @@ The bucket must never be public. The access key is only in `deploy/.env` on the 
 | Status | `docker compose -f docker-compose.prod.yml ps` |
 | Logs | `docker compose -f docker-compose.prod.yml logs -f log-service` |
 | Update after `git pull` | `docker compose -f docker-compose.prod.yml up -d --build` |
-| Add a client | edit `../config/clients.json`, then `docker compose -f docker-compose.prod.yml restart log-service` |
+| Add a client | the dashboard's setup wizard does it (admin API). By hand: edit `../config/clients.json`; it applies within 5 seconds, no restart |
 | Archive now | `docker compose -f docker-compose.prod.yml exec log-service java -jar log-service.jar archive` |
 | Renew Kafka's certificate (every ~2 years) | `./make-secrets.sh --renew && docker compose -f docker-compose.prod.yml restart kafka` |
 | Stop | `docker compose -f docker-compose.prod.yml down` (keeps data; **never** add `-v` in production) |

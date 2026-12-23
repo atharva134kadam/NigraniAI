@@ -15,6 +15,10 @@ import java.util.Properties;
  *   receiver              only the HTTP front door (POST /ingest, GET /health)
  *   writer                only Kafka → local files
  *   puller                only the Supabase log pullers (clients with a "supabase" block in clients.json)
+ * </pre>
+ * clients.json and the mapping files are followed while running: hand edits apply within seconds (ClientStore),
+ * and Supabase pullers start and stop with them (Pullers).
+ * <pre>
  *   keygen &lt;client_id&gt;    print a new API key and the line for config/clients.json
  *   check &lt;mapping&gt; &lt;file&gt;  try a client's mapping on a log file (no Kafka needed): what passes, what is rejected, what is masked
  *   archive [--dry-run] [--client ID]   move logs older than NIGRANI_HOT_DAYS from ClickHouse to archive files now
@@ -38,18 +42,19 @@ public final class Main {
                 System.exit(Check.run(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2])));
             }
             case "archive" -> System.exit(archiveNow(cfg, args));
-            case "receiver" -> runReceiver(cfg);
+            case "receiver" -> runReceiver(cfg, clientStore(cfg));
             case "writer" -> runWriter(cfg, true);
             case "puller" -> {
-                if (runPullers(cfg) == 0) {
-                    System.err.println("no client in " + cfg.clientsFile() + " has a \"supabase\" block with its token set");
-                    System.exit(2);
+                if (runPullers(cfg, clientStore(cfg)) == 0) {
+                    LOG.warn("no client in {} has a \"supabase\" block with its token set yet; waiting for one to be added", cfg.clientsFile());
                 }
+                new java.util.concurrent.CountDownLatch(1).await();    // keep running: clients can be added later
             }
             case "all" -> {
                 Writer w = runWriter(cfg, false);
-                runReceiver(cfg);
-                runPullers(cfg);
+                ClientStore store = clientStore(cfg);
+                runReceiver(cfg, store);
+                runPullers(cfg, store);
                 LOG.info("writer running alongside the receiver");
                 Runtime.getRuntime().addShutdownHook(new Thread(w::stop));
             }
@@ -128,15 +133,11 @@ public final class Main {
      * NIGRANI_ADMIN_PORT, default 127.0.0.1:8096) and clients can be added while running, so the service may
      * start with no clients yet.
      */
-    private static void runReceiver(Config cfg) throws Exception {
+    private static void runReceiver(Config cfg, ClientStore store) throws Exception {
         String adminToken = env("NIGRANI_ADMIN_TOKEN", "");
         Topics.ensure(cfg);
-        Receiver r;
-        if (adminToken.isEmpty()) {
-            r = new Receiver(cfg, ClientRegistry.load(cfg.clientsFile())).start();
-        } else {
-            ClientStore store = ClientStore.open(cfg.clientsFile());
-            r = new Receiver(cfg, store::registry).start();
+        Receiver r = new Receiver(cfg, store::registry).start();
+        if (!adminToken.isEmpty()) {
             String host = env("NIGRANI_ADMIN_HOST", "127.0.0.1");
             int port = Integer.parseInt(env("NIGRANI_ADMIN_PORT", "8096"));
             AdminApi admin = new AdminApi(store, r.ingestService(), adminToken).start(host, port);
@@ -148,39 +149,61 @@ public final class Main {
     }
 
     /**
-     * One Supabase log puller per client with a "supabase" block, on its own thread. Its token comes from the
-     * environment variable the block names; a client whose variable is empty is skipped with a warning.
-     * NIGRANI_SUPABASE_API (default https://api.supabase.com) and NIGRANI_STATE_DIR (default data/state).
+     * The process's client list. It follows hand edits of clients.json and its mapping files every
+     * NIGRANI_CLIENTS_CHECK_SECONDS (default 5; 0 turns it off). With the admin API on, it may start empty.
      */
-    private static int runPullers(Config cfg) throws Exception {
-        ClientRegistry clients = ClientRegistry.load(cfg.clientsFile());
+    private static ClientStore clientStore(Config cfg) throws Exception {
+        ClientStore store = ClientStore.open(cfg.clientsFile(), !env("NIGRANI_ADMIN_TOKEN", "").isEmpty());
+        int every = Integer.parseInt(env("NIGRANI_CLIENTS_CHECK_SECONDS", "5"));
+        if (every > 0) {
+            AutoCloseable w = store.watch(java.time.Duration.ofSeconds(every));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    w.close();
+                } catch (Exception ignored) {
+                    // shutting down
+                }
+            }));
+            LOG.info("following changes to {} every {} s", cfg.clientsFile(), every);
+        }
+        return store;
+    }
+
+    /**
+     * One Supabase log puller per switched-on client with a "supabase" block, on its own thread, following the
+     * client list as it changes (Pullers). Its token comes from the environment variable the block names; a
+     * client whose variable is empty is skipped with a warning. NIGRANI_SUPABASE_API (default
+     * https://api.supabase.com) and NIGRANI_STATE_DIR (default data/state).
+     */
+    private static int runPullers(Config cfg, ClientStore store) {
         String apiBase = env("NIGRANI_SUPABASE_API", "https://api.supabase.com");
         java.nio.file.Path stateDir = java.nio.file.Path.of(env("NIGRANI_STATE_DIR", "data/state"));
-        IngestService ingest = null;
-        int started = 0;
-        for (ClientRegistry.Client c : clients.all()) {
-            if (c.supabase == null || !c.enabled) continue;
-            String token = env(c.supabase.tokenEnv(), "");
-            if (token.isEmpty()) {
-                LOG.warn("supabase {}: {} is not set, so its Supabase logs are not fetched", c.id, c.supabase.tokenEnv());
-                continue;
-            }
-            if (ingest == null) {
+        IngestService[] ingest = {null};
+        Pullers pullers = new Pullers((id, settings, token) -> {
+            if (ingest[0] == null) {
                 Topics.ensure(cfg);
-                ingest = new IngestService(Receiver.producer(cfg.kafka()), cfg.topic());
+                ingest[0] = new IngestService(Receiver.producer(cfg.kafka()), cfg.topic());
             }
-            SupabasePuller p = new SupabasePuller(c.id, c.supabase, token, new SupabaseLogs(apiBase), ingest, stateDir, java.time.Clock.systemUTC());
-            Metrics.read("nigrani_supabase_lines_total", p::queuedTotal, "client", c.id);
+            SupabasePuller p = new SupabasePuller(id, settings, token, new SupabaseLogs(apiBase), ingest[0], stateDir, java.time.Clock.systemUTC());
+            Metrics.read("nigrani_supabase_lines_total", p::queuedTotal, "client", id);
             Metrics.read("nigrani_supabase_last_success_seconds", () -> p.lastSuccess() == null ? Double.NaN
-                    : (System.currentTimeMillis() - p.lastSuccess().toEpochMilli()) / 1000.0, "client", c.id);
-            Thread t = new Thread(p, "supabase-" + c.id);
-            t.setDaemon(false);
-            t.start();
-            Runtime.getRuntime().addShutdownHook(new Thread(p::stop));
-            LOG.info("supabase {}: fetching {} logs of project {} every {} s", c.id, c.supabase.kinds(), c.supabase.projectRef(), c.supabase.everySeconds());
-            started++;
-        }
-        return started;
+                    : (System.currentTimeMillis() - p.lastSuccess().toEpochMilli()) / 1000.0, "client", id);
+            return new Pullers.Job() {
+                @Override
+                public void run() {
+                    p.run();
+                }
+
+                @Override
+                public void stop() {
+                    p.stop();
+                }
+            };
+        }, name -> env(name, ""));
+        store.onChange(pullers);
+        pullers.accept(store.registry());
+        Runtime.getRuntime().addShutdownHook(new Thread(pullers::close));
+        return pullers.count();
     }
 
     private static String env(String name, String fallback) {

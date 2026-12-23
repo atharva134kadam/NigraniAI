@@ -83,6 +83,7 @@ services:
     command: ["all"]
     ports:
       - "127.0.0.1:${NIGRANI_HOST_PORT:-8095}:8095"     # the web server in front publishes /ingest over HTTPS
+      - "127.0.0.1:${NIGRANI_ADMIN_HOST_PORT:-8096}:8096"   # admin API, for the dashboard on this server only; never publish it
     env_file: .env
     environment:
       NIGRANI_PRODUCTION: "1"     # refuses to start on laptop settings
@@ -93,9 +94,10 @@ services:
       NIGRANI_KAFKA_CA: /app/secrets/ca.pem
       NIGRANI_CLICKHOUSE_URL: http://clickhouse:8123
       NIGRANI_CLIENTS: /app/config/clients.json
+      NIGRANI_ADMIN_HOST: 0.0.0.0   # inside the container; the port above is published on this server's loopback only
       KAFKA_TLS_KEY_PASSWORD: ""  # Kafka's own secret; the log service doesn't need it
     volumes:
-      - ${NIGRANI_CONFIG_DIR:-../config}:/app/config:ro
+      - ${NIGRANI_CONFIG_DIR:-../config}:/app/config   # writable: the admin API adds clients and mappings here
       - ./secrets/ca.pem:/app/secrets/ca.pem:ro
       - service-data:/app/data
       - archive:/app/data/archive
