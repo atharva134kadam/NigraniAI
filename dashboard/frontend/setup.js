@@ -76,11 +76,15 @@ const Setup = (() => {
     tab: "change",       // Edit setup: "change" (the steps) or "versions"
     versions: null,      // GET /api/setup/versions
     applied: null,       // POST /api/setup/apply or /rollback result
+    logSvc: undefined,   // Edit setup › Logs: the log service block of GET /api/setup/log-status (undefined: not read yet)
+    newKey: null,        // a key just made in Edit setup: {key, key_hint, ingest_url}, this page's memory only
+    wait: null,          // waiting for the first log line: {since, arrived, at, count, error}
+    waitTimer: null,
   };
 
   /* ---------- API (real or mock) ---------- */
   async function loadFixtures() {
-    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "paths", "events", "dry-run", "audit-guide"]) {
+    for (const n of ["state", "test-db", "discover", "templates", "draft", "activate", "log-status", "log-key", "paths", "events", "dry-run", "audit-guide"]) {
       try {
         const r = await fetch(`setup-fixtures/${n}.json`, { cache: "no-store" });
         if (r.ok) S.mockFixtures[n] = await r.json();
@@ -602,12 +606,9 @@ const Setup = (() => {
                 <button type="button" class="btn ghost sm" data-act="add-level">+ Add a level name</button>
               </details>
             </section>
-            <section class="panel log-box"><h4>3 · Send the logs</h4>
-              <p>Your apps, or a log shipper such as Fluent Bit or Vector, send lines to the log service:</p>
-              <pre>POST https://&lt;your NigraniAI log service&gt;/ingest
-Authorization: Bearer &lt;API key&gt;
-Content-Type: application/x-ndjson</pre>
-              <p class="muted"><b>The API key:</b> your NigraniAI admin makes it for client <code>${esc(clientId())}</code> with <code>java -jar log-service.jar keygen ${esc(clientId())}</code> and gives it to you. The wizard can't hand it out yet.</p>
+            <section class="panel log-box" id="logKeyBox">${S.edit ? editKeyBox() : `<h4>3 · Send the logs</h4>
+              <p>Your apps, or a log shipper such as Fluent Bit or Vector, send lines to the log service.
+                <b>When you activate, NigraniAI registers <code>${esc(clientId())}</code> with the log service and shows its API key once</b>, with settings ready to paste, then waits for the first line.</p>`}
             </section>
             <section class="panel log-box" id="auditBox">${auditBox()}</section>
           </div>
@@ -737,17 +738,163 @@ Content-Type: application/x-ndjson</pre>
   }
 
   function renderActivated(el) {
-    const a = S.activated;
+    const a = S.activated, holding = a.restarting && a.log_service?.key;
     el.innerHTML = `<div class="setup-shell"><div class="panel setup-body setup-done">
-        <section class="panel ok"><h3>✓ ${esc(S.draft.client.name || "The client")} is activated${a.restarting ? " — starting its dashboard…" : ""}</h3>
+        <section class="panel ok"><h3>✓ ${esc(S.draft.client.name || "The client")} is activated${a.restarting && !holding ? " — starting its dashboard…" : ""}</h3>
           <p>Its client folder is <code>${esc(a.client_dir || "")}</code>.</p></section>
+        ${activatedLogs(a.log_service)}
+        ${holding ? `<p><button type="button" class="btn primary" data-act="key-done">I've copied the key: open the dashboard</button></p>` : ""}
         ${a.env_lines?.length ? `<section class="panel"><h3>Add to the new client's <code>.env</code></h3>
           <p class="muted">Fill in the placeholders with the read-only settings you tested; they were not saved anywhere.</p>
           <pre id="envLines">${esc(a.env_lines.join("\n"))}</pre>
           <button type="button" class="btn ghost" data-act="copy-env">Copy</button></section>` : ""}
         ${a.next ? `<section class="panel"><h3>Next</h3><p>${esc(a.next)}</p></section>` : ""}
-        <p><a class="btn primary" href="#dashboard">Back to the dashboard</a></p>
+        ${holding ? "" : `<p><a class="btn primary" href="#dashboard">Back to the dashboard</a></p>`}
       </div></div>`;
+    if (a.log_service?.key && !a.restarting && !S.waitTimer && !S.wait?.arrived) startWait();
+  }
+
+  /* ---------- Logs: the client's API key from the log service ---------- */
+  const SAMPLE_LINE = '{"@timestamp":"2026-12-23T10:00:00Z","log.level":"info","service.name":"api","message":"GET /orders 200"}';
+
+  // Settings to paste, with the address filled in. Only the curl test carries the key itself; the others read it
+  // from NIGRANI_LOG_KEY, so the key stays out of config files and code.
+  function snippets(url, key) {
+    let u;
+    try { u = new URL(url); } catch { u = new URL("https://logs.example.com/ingest"); }
+    const tls = u.protocol === "https:", port = u.port || (tls ? "443" : "80");
+    return [
+      ["Test with curl", `curl -X POST '${url}' \\\n  -H 'Authorization: Bearer ${key || "<API key>"}' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '${SAMPLE_LINE}'`],
+      ["Fluent Bit", `[OUTPUT]\n    Name    http\n    Match   *\n    Host    ${u.hostname}\n    Port    ${port}\n    URI     ${u.pathname}\n    Format  json_lines\n    tls     ${tls ? "On" : "Off"}\n    Header  Authorization Bearer \${NIGRANI_LOG_KEY}`],
+      ["Vector", `[sinks.nigrani]\ntype = "http"\ninputs = ["app_logs"]\nuri = "${url}"\nencoding.codec = "json"\nframing.method = "newline_delimited"\nrequest.headers.Authorization = "Bearer \${NIGRANI_LOG_KEY}"`],
+      ["Node.js", `// lines: an array of log objects\nawait fetch("${url}", {\n  method: "POST",\n  headers: { Authorization: \`Bearer \${process.env.NIGRANI_LOG_KEY}\`, "Content-Type": "application/x-ndjson" },\n  body: lines.map((l) => JSON.stringify(l)).join("\\n"),\n});`],
+      ["Python", `# lines: a list of log dicts\nimport json, os, urllib.request\nreq = urllib.request.Request("${url}", data="\\n".join(json.dumps(l) for l in lines).encode(),\n    headers={"Authorization": "Bearer " + os.environ["NIGRANI_LOG_KEY"], "Content-Type": "application/x-ndjson"})\nurllib.request.urlopen(req, timeout=10)`],
+    ];
+  }
+
+  // The key (shown once, when there is one) and where and how to send.
+  function keyPanel(info) {
+    const url = info.ingest_url || "https://<your NigraniAI log service>/ingest";
+    return `<section class="panel log-box${info.key ? " ok" : ""}">
+        ${info.key ? `<h4>API key for <code>${esc(clientId())}</code>: shown only once</h4>
+          <div class="key-row"><code id="logKey" class="log-key">${esc(info.key)}</code><button type="button" class="btn primary sm" data-copy="logKey">Copy</button></div>
+          <p class="muted"><b>Copy it now</b> and keep it in your apps' secret settings as <code>NIGRANI_LOG_KEY</code>. It isn't stored anywhere, so it can't be shown again; if it's lost, make a new key.</p>`
+        : `<h4>API key</h4><p>The key ending <code>…${esc(info.key_hint || "")}</code> is in use.</p>`}
+        <p>Send logs to <code>${esc(url)}</code></p>
+        <div class="snippets">${snippets(url, info.key).map(([name, code], i) => `<details${i === 0 ? " open" : ""}><summary>${esc(name)}</summary>
+          <pre id="snip${i}">${esc(code)}</pre><button type="button" class="btn ghost sm" data-copy="snip${i}">Copy</button></details>`).join("")}</div>
+      </section>`;
+  }
+
+  // Activate's answer about the log service (POST /api/setup/activate → log_service).
+  function activatedLogs(ls) {
+    if (!ls || ls.state === "not_used") return "";
+    if (ls.state === "registered") return keyPanel(ls) + (ls.key && !S.activated.restarting ? waitPanel() : "");
+    if (ls.state === "updated" || ls.state === "done") return `<section class="panel log-box"><h4>Logs</h4>
+        <p><code>${esc(clientId())}</code> is registered with the log service; its key ends <code>…${esc(ls.key_hint || "")}</code>. Keys are shown only once: make a new one if you need it (the old one stops working).</p>
+        <p><button type="button" class="btn ghost sm" data-act="log-newkey">Make a new key</button></p></section>`
+      + (S.newKey ? keyPanel(S.newKey) + waitPanel() : "");
+    if (ls.state === "failed") return `<section class="panel log-box warn"><h4>Logs: not connected yet</h4>
+        <p>The client is activated, but registering it with the log service failed: ${esc(ls.error || "")}</p>
+        <p><button type="button" class="btn primary sm" data-act="log-connect">Try again</button></p></section>`;
+    return manualKeyBox(ls.problems);
+  }
+
+  // When this copy can't reach the log service's admin API: the key is made by hand.
+  function manualKeyBox(problems) {
+    return `<section class="panel log-box"><h4>Logs: make the API key by hand</h4>
+        <p>This copy of NigraniAI isn't connected to the log service's admin API${problems?.length ? ` (${esc(problems.join("; "))})` : ""}, so your NigraniAI admin makes the key for <code>${esc(clientId())}</code>
+          with <code>java -jar log-service.jar keygen ${esc(clientId())}</code>, adds it to the log service's <code>clients.json</code> with this client's <code>log-mapping.json</code>, and gives the key to you.</p>
+        <p class="muted">To have the wizard do this, set <code>NIGRANI_LOG_SERVICE_ADMIN_URL</code> and <code>NIGRANI_LOG_SERVICE_ADMIN_TOKEN</code> in the dashboard's <code>.env</code>.</p></section>`;
+  }
+
+  // Edit setup › Logs: the key's state, with the buttons to change it.
+  function editKeyBox() {
+    const ls = S.logSvc, src = S.draft.client.logs.source;
+    if (ls === undefined) { loadLogSvc(); return `<h4>3 · The API key</h4><p class="muted">Checking the log service…</p>`; }
+    const head = `<h4>3 · The API key</h4>`;
+    if (S.newKey) return head + `<p>New key made; the old one no longer works.</p>` + keyPanel(S.newKey) + waitPanel();
+    if (!ls) return head + `<p>${src === "log_service" ? "Apply this edit: the client is registered with the log service then, and its key is shown once." : ""}</p>`;
+    if (ls.configured === false) return manualKeyBox(ls.problems);
+    if (ls.error) return head + `<p class="test-result bad">${esc(ls.error)}</p><p><button type="button" class="btn ghost sm" data-act="log-refresh">Check again</button></p>`;
+    if (!ls.registered) return head + `<p><code>${esc(clientId())}</code> isn't registered with the log service yet.</p>
+        <p><button type="button" class="btn primary sm" data-act="log-connect">Register and make a key</button></p>`;
+    const last = [ls.last_accepted_at, ls.last_test_at].filter(Boolean).sort().pop();
+    return head + `<p>Key ending <code>…${esc(ls.key_hint || "?")}</code>${ls.key_created_at ? `, made ${esc(atText(ls.key_created_at))}` : ""} ·
+        ${ls.enabled ? `<span class="rt-pill ok">Accepting logs</span>` : `<span class="rt-pill bad">Not accepting logs</span>`}</p>
+      <p class="muted">${(ls.accepted || 0).toLocaleString("en-IN")} lines${ls.accepted_test ? ` and ${ls.accepted_test} test lines` : ""} since the log service started${last ? `; newest ${esc(atText(last))}` : ""}${ls.rejected ? ` · ${ls.rejected} refused${ls.last_reject_reason ? ` (last: ${esc(ls.last_reject_reason)})` : ""}` : ""}.</p>
+      <p class="log-btns"><button type="button" class="btn ghost sm" data-act="log-newkey">Make a new key</button>
+        <button type="button" class="btn ghost sm" data-act="${ls.enabled ? "log-disable" : "log-enable"}">${ls.enabled ? "Stop accepting logs" : "Accept logs again"}</button></p>
+      ${keyPanel({ key_hint: ls.key_hint, ingest_url: ls.ingest_url })}`;
+  }
+
+  async function loadLogSvc() {
+    S.logSvc = null;
+    try { S.logSvc = (await api("GET", "/log-status")).log_service || null; }
+    catch (e) { S.logSvc = { error: e.message }; }
+    const box = $("logKeyBox");
+    if (box) box.innerHTML = editKeyBox();
+  }
+
+  async function logKey(action) {
+    if (action === "new_key" && !confirm("Make a new API key?\n\nThe old key stops working at once, so every app that sends logs needs the new one.")) return;
+    if (action === "disable" && !confirm("Stop accepting this client's logs?\n\nLines sent with its key are refused until you accept them again. Stored logs stay.")) return;
+    setBusy(true);
+    showError("");
+    try {
+      const r = await api("POST", "/log-key", { action });
+      if (r.key) {
+        S.newKey = { key: r.key, key_hint: r.key_hint, ingest_url: r.ingest_url };
+        if (S.activated?.log_service) S.activated.log_service = { ...S.activated.log_service, state: S.activated.log_service.state === "failed" ? "registered" : S.activated.log_service.state, ...S.newKey };
+        startWait();
+      } else if (action === "connect") {
+        toast("Already registered: its log mapping was sent again. Make a new key if you need one.", true);
+        if (S.activated?.log_service) S.activated.log_service = { state: "updated", key_hint: r.key_hint, ingest_url: r.ingest_url };
+      } else {
+        toast(action === "disable" ? "Logs are no longer accepted" : "Logs are accepted again", true);
+      }
+      if (S.edit && !S.activated) { S.logSvc = undefined; }
+      render();
+    } catch (e) { showError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  /* ---------- waiting for the first log line ---------- */
+  function waitPanel() {
+    const w = S.wait || {};
+    return `<section class="panel log-box${w.arrived ? " ok" : ""}" id="logWait" aria-live="polite">${w.arrived
+        ? `<h4>✓ Logs are arriving</h4><p>Newest line ${esc(atText(w.at))} · ${w.count.toLocaleString("en-IN")} line${w.count === 1 ? "" : "s"} so far.</p>`
+        : `<h4>Waiting for the first log line…</h4><p class="muted">Send one with the key: the curl test above is quickest. This checks every 5 seconds${w.error ? `. Last check: ${esc(w.error)}` : ""}.</p>`}</section>`;
+  }
+
+  function startWait() {
+    stopWait();
+    S.wait = { since: Date.now(), arrived: false };
+    S.waitTimer = setInterval(pollWait, 5000);
+    setTimeout(pollWait, 800);
+  }
+
+  function stopWait() {
+    if (S.waitTimer) clearInterval(S.waitTimer);
+    S.waitTimer = null;
+  }
+
+  async function pollWait() {
+    if (!S.wait || !$("logWait")) return stopWait();               // left this screen
+    if (Date.now() - S.wait.since > 15 * 60 * 1000) { stopWait(); S.wait.error = "stopped after 15 minutes; check again from Edit setup › Logs"; return paintWait(); }
+    try {
+      const r = await api("GET", "/log-status");
+      const ls = r.log_service || {};
+      const n = ls.registered ? (ls.accepted || 0) + (ls.accepted_test || 0) : (r.lines_24h || 0);
+      S.wait.error = ls.error || "";
+      if (n > 0) { S.wait = { ...S.wait, arrived: true, count: n, at: r.last_line_at }; stopWait(); }
+    } catch (e) { S.wait.error = e.message; }
+    paintWait();
+  }
+
+  function paintWait() {
+    const el = $("logWait");
+    if (el) el.outerHTML = waitPanel();
   }
 
   /* ---------- reading each step ---------- */
@@ -1366,9 +1513,14 @@ Content-Type: application/x-ndjson</pre>
       const res = await api("GET", "/log-status");
       const el = $("logCheckResult");
       el.hidden = false;
-      el.className = `test-result ${res.lines_24h ? "ok" : "bad"}`;
+      const ls = res.log_service || {};
+      const since = res.counted_by === "log_service" ? res.lines_since_start || 0 : 0;
+      el.className = `test-result ${res.lines_24h || since ? "ok" : "bad"}`;
       const at = res.last_line_at ? new Date(res.last_line_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "";
-      el.textContent = res.readable === false ? `This copy of NigraniAI can't read the log service's store yet, so lines for ${res.client_id || clientId()} can't be counted here. They will show on the dashboard once it is set up (LOG_STORE=clickhouse).`
+      el.textContent = ls.error ? `The log service can't be asked: ${ls.error}`
+        : res.counted_by === "log_service" ? (since ? `✓ ${since.toLocaleString("en-IN")} lines since the log service started; newest ${at}.` : `No lines yet for ${res.client_id || clientId()}. That's expected until your apps send with their API key.`)
+        : ls.registered === false && !S.activated ? `${res.client_id || clientId()} isn't registered with the log service yet: that happens when you ${S.edit ? "apply this edit" : "activate"}.`
+        : res.readable === false ? `This copy of NigraniAI can't read the log service's store yet, so lines for ${res.client_id || clientId()} can't be counted here. They will show on the dashboard once it is set up (LOG_STORE=clickhouse).`
         : res.lines_24h ? `✓ ${res.lines_24h.toLocaleString("en-IN")} lines in the last 24 hours; newest ${at}.`
         : `No lines in the last 24 hours${at ? ` (newest ${at})` : ""}. That's expected until your apps send with their API key.`;
     } catch (e) { showError(e.message); }
@@ -1380,7 +1532,7 @@ Content-Type: application/x-ndjson</pre>
     S.activated = await api("POST", "/activate", S.conn ? { connection: S.conn, acknowledged_full_access: !!S.ack } : {});
     toast("Client activated", true);
     render();
-    if (S.activated.restarting) waitForRestart();
+    if (S.activated.restarting && !S.activated.log_service?.key) waitForRestart();   // with a key: after the admin copied it
   }
 
   /* ---------- Edit setup: apply, versions, rollback ---------- */
@@ -1398,7 +1550,7 @@ Content-Type: application/x-ndjson</pre>
     const res = await api("POST", "/apply", S.note ? { note: S.note } : {});
     S.applied = { kind: "apply", ...res };
     render();
-    if (res.restarting) waitForRestart(true);
+    if (res.restarting && !res.log_key) waitForRestart(true);          // with a key: after the admin copied it
   }
 
   async function loadVersions() {
@@ -1414,7 +1566,7 @@ Content-Type: application/x-ndjson</pre>
       const res = await api("POST", "/rollback", { version: n });
       S.applied = { kind: "rollback", to: n, ...res };
       render();
-      if (res.restarting) waitForRestart(true);
+      if (res.restarting && !res.log_key) waitForRestart(true);
     } catch (e) { toast(e.message); }
     finally { S.busy = false; }
   }
@@ -1445,6 +1597,7 @@ Content-Type: application/x-ndjson</pre>
     el.innerHTML = `<div class="setup-shell"><div class="panel setup-body setup-done">
         <section class="panel ok"><h3>✓ ${a.kind === "rollback" ? `Rolled back to version ${esc(a.to)}: now version ${esc(a.version)}` : `Version ${esc(a.version)} applied`}${back ? "" : " — restarting the service…"}</h3>
           ${back ? `<p>The service is running the new setup.</p>` : `<p class="muted">The page reloads by itself when the service is back.</p>`}</section>
+        ${a.log_key && !back ? keyPanel(a.log_key) + `<p><button type="button" class="btn primary" data-act="key-done-edit">I've copied the key: reload</button></p>` : ""}
         <section class="panel"><h3>What changed</h3>${changeList(a.changes)}</section>
         ${a.review?.length ? `<section class="panel warn"><h3>Check these pages</h3><p class="muted">Rules edited on their own pages are never rewritten. This edit made these out of date:</p>
           <ul class="disc-list">${a.review.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>` : ""}
@@ -1461,7 +1614,8 @@ Content-Type: application/x-ndjson</pre>
         try {
           const h = await (await fetch(`${BASE}/api/health`, { cache: "no-store" })).json();
           if (h.ok) {
-            sessionStorage.setItem("nigrani.setupDone", JSON.stringify(S.applied));
+            const { log_key, ...done } = S.applied;           // never keep a key, even for this tab
+            sessionStorage.setItem("nigrani.setupDone", JSON.stringify(done));
             location.hash = "#setup"; location.reload(); return;
           }
         } catch {}
@@ -1527,6 +1681,13 @@ Content-Type: application/x-ndjson</pre>
         return render();
       }
       if (act === "check-logs") return checkLogs();
+      if (act === "log-connect") return logKey("connect");
+      if (act === "log-newkey") return logKey("new_key");
+      if (act === "log-disable") return logKey("disable");
+      if (act === "log-enable") return logKey("enable");
+      if (act === "log-refresh") { S.logSvc = undefined; const box = $("logKeyBox"); if (box) box.innerHTML = editKeyBox(); return; }
+      if (act === "key-done") { b.disabled = true; return waitForRestart(); }
+      if (act === "key-done-edit") { b.disabled = true; return waitForRestart(true); }
       if (act === "test-sample") return testSample(true);
       if (act === "suggest-map") return suggestMapping();
       if (act === "run-dry") return runDry();
@@ -1602,7 +1763,8 @@ Content-Type: application/x-ndjson</pre>
         S.discover = st.discover || S.mockFixtures.discover || null;
         S.step = Math.min(Math.max(0, st.step || 0), ST().length - 1);
         if (!MOCK && S.step > 1 && !S.discover) S.step = 1;          // nothing discovered yet: go back to Connect
-        if (st.done && !S.edit) S.activated = { client_dir: st.activated?.client_dir || "", next: "This draft was already activated." };
+        if (st.done && !S.edit) S.activated = { client_dir: st.activated?.client_dir || "", next: "This draft was already activated.",
+          ...(st.activated?.log_service ? { log_service: { state: "done", key_hint: st.activated.log_service.key_hint } } : {}) };
         if (S.edit) {
           if (!st.edited) S.step = 0;
           if (!S.discover && S.step > 1) S.step = Math.max(0, ST().findIndex((x) => x.id === "logs"));   // no scan: those steps are skipped

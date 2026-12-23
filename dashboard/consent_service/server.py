@@ -5043,6 +5043,8 @@ def setup_state():
     out["done"] = bool(d.get("activated"))
     if d.get("activated"):
         out["activated"] = {"at": d["activated"]["at"], "client_dir": f"clients/{Path(d['activated']['client_dir']).name}"}
+        if (d["activated"].get("log_service") or {}).get("key_hint"):          # never the key: only how it ends
+            out["activated"]["log_service"] = {"key_hint": d["activated"]["log_service"]["key_hint"]}
     return out
 
 
