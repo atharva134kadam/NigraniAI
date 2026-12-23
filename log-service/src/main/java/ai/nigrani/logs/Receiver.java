@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 public final class Receiver implements AutoCloseable {
 
     private final Config cfg;
-    private final ClientRegistry clients;
+    private final java.util.function.Supplier<ClientRegistry> clients;
     private final Producer<String, String> producer;
     private final IngestService ingest;
     private final Admin admin;
@@ -43,6 +43,11 @@ public final class Receiver implements AutoCloseable {
     private volatile boolean kafkaUp;
 
     public Receiver(Config cfg, ClientRegistry clients) {
+        this(cfg, () -> clients);
+    }
+
+    /** With the live list from ClientStore: clients added or changed through the admin API apply at once. */
+    public Receiver(Config cfg, java.util.function.Supplier<ClientRegistry> clients) {
         this.cfg = cfg;
         this.clients = clients;
         this.producer = producer(cfg.kafka());
@@ -63,6 +68,11 @@ public final class Receiver implements AutoCloseable {
         p.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         p.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         return new KafkaProducer<>(KafkaSecurity.apply(p));
+    }
+
+    /** The ingest service, for the admin API's per-client status. */
+    public IngestService ingestService() {
+        return ingest;
     }
 
     public Receiver start() {
@@ -94,7 +104,7 @@ public final class Receiver implements AutoCloseable {
     private void ingestOnce(Context ctx) {
         String auth = ctx.header("Authorization");
         String key = auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7) ? auth.substring(7) : null;
-        var client = clients.authenticate(key);
+        var client = clients.get().authenticate(key);
         if (client.isEmpty()) {
             ctx.status(401).json(Map.of("error", "missing or wrong API key"));
             return;

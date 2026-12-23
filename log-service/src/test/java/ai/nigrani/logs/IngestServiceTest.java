@@ -167,4 +167,21 @@ class IngestServiceTest {
         assertEquals("test", row.get("source").asText());
         assertEquals("SELECT * FROM customers WHERE name = ?", row.get("sql_template").asText(), "MySQL dialect: \"…\" is a value");
     }
+
+    @Test
+    void countsEachClientsLinesWithTestLinesApart() throws Exception {
+        MockProducer<String, String> p = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        IngestService svc = new IngestService(p, "t");
+        assertEquals(0, svc.stats("shopsmart").accepted());
+        assertEquals(null, svc.stats("shopsmart").lastAcceptedAt());
+        svc.ingest(client(), ndjson(2), null, "test");
+        svc.ingest(client(), (new String(ndjson(3), StandardCharsets.UTF_8) + "{broken\n").getBytes(StandardCharsets.UTF_8), null);
+        IngestService.ClientStats s = svc.stats("shopsmart");
+        assertEquals(3, s.accepted());
+        assertEquals(2, s.acceptedTest());
+        assertEquals(1, s.rejected());
+        assertEquals("not valid JSON", s.lastRejectReason());
+        assertTrue(s.lastAcceptedAt() != null && s.lastTestAt() != null);
+        assertEquals(0, svc.stats("someone-else").accepted(), "counts are per client");
+    }
 }

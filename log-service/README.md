@@ -73,6 +73,35 @@ Stop: Ctrl+C, then `docker compose down` (keeps queued logs) or `docker compose 
 The receiver and writer can also run as two processes: `java -jar target/log-service.jar receiver` and
 `… writer`.
 
+### Adding clients while it runs: the admin API
+
+With `NIGRANI_ADMIN_TOKEN` set (32+ random characters, e.g. `openssl rand -hex 24`), the receiver also starts a
+small admin API on its own port, `127.0.0.1:8096` by default. The NigraniAI dashboard uses it when the setup
+wizard activates a client: it sends the client's mapping and gets the client's API key back, and the key works at
+once, with no keygen, no editing of `clients.json` and no restart. The service may then start with no clients.
+
+```bash
+T=<admin token>
+curl -X PUT -H "Authorization: Bearer $T" --data-binary '{"mapping": {…}, "rate_limit_per_sec": 1000}' \
+     localhost:8096/admin/clients/hotel-one      # 201 {"key": "nlk_…", "key_hint": "…"} (the key is shown only here)
+curl -H "Authorization: Bearer $T" localhost:8096/admin/clients/hotel-one/status    # lines since start, last line
+curl -X POST -H "Authorization: Bearer $T" localhost:8096/admin/clients/hotel-one/key      # new key; old one stops
+curl -X POST -H "Authorization: Bearer $T" localhost:8096/admin/clients/hotel-one/disable  # stop accepting its logs
+```
+
+| Call | Does |
+|---|---|
+| `GET /admin/clients`, `GET /admin/clients/{id}` | the clients: id, on/off, rate limit, mapping file, the key's last 4 characters and date (never the key or its hash) |
+| `PUT /admin/clients/{id}` | add a client (201, with its key) or change its mapping and rate limit (200, key unchanged) |
+| `POST /admin/clients/{id}/key` | a new key, shown once; the old key is refused from then on |
+| `POST /admin/clients/{id}/disable`, `…/enable` | stop or resume accepting its logs; its entry and stored logs stay |
+| `GET /admin/clients/{id}/status` | lines accepted (wizard test lines apart) and refused since the service started, the last line's time, the last refusal |
+
+Rules: the admin port is for the dashboard's server only; never publish it (only `/ingest` is public). Each change
+is written to a new file and moved over `clients.json` and `mappings/<id>.json` in one step, then read back before
+it goes live; a bad mapping or id is refused and nothing changes. Hand-made entries and fields it doesn't know
+(such as a `supabase` block) are kept. A new key appears only in the reply, never in `clients.json` or the log.
+
 ## 3. Connect a client: the log mapping
 
 Each client has a mapping file in `config/mappings/` that turns its field names into ours.
@@ -307,6 +336,8 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `NIGRANI_STATE_DIR` | `data/state` | the Supabase pullers' bookmarks |
 | `NIGRANI_SUPABASE_API` | `https://api.supabase.com` | Supabase Management API address |
 | the client's `token_env` | | that client's Supabase access token (Logs: read only) |
+| `NIGRANI_ADMIN_TOKEN` | | turns on the admin API (32+ characters); without it, clients come only from `clients.json` at start-up |
+| `NIGRANI_ADMIN_HOST` / `_PORT` | `127.0.0.1` / `8096` | where the admin API listens; keep it off the public internet |
 | `NIGRANI_METRICS_TOKEN` | | if set, `GET /metrics` needs it (Bearer); if not, only this machine can read it |
 | `NIGRANI_KAFKA_SECURITY` | `PLAINTEXT` | `SASL_SSL` in production (also `SSL`, `SASL_PLAINTEXT`) |
 | `NIGRANI_KAFKA_SASL_MECHANISM` | `SCRAM-SHA-512` | or `SCRAM-SHA-256`, `PLAIN` (the production compose uses PLAIN inside TLS) |
@@ -326,7 +357,9 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 |---|---|
 | `Receiver.java` | HTTP: `POST /ingest`, `GET /health` (Javalin, virtual threads) |
 | `IngestService.java` | parse body → map → validate → mask → send to Kafka, wait for Kafka's confirmation |
-| `ClientRegistry.java` | API keys (SHA-256 only), rate limits, each client's mapping |
+| `ClientRegistry.java` | API keys (SHA-256 only), rate limits, each client's mapping, switched-off clients |
+| `ClientStore.java` | the live client list; adds and changes clients while running, writing files safely |
+| `AdminApi.java` | the admin API (add a client, new key, on/off, status) on its own port |
 | `LogMapper.java` | client fields → NigraniAI fields, times, levels |
 | `LogValidator.java` | checks a line, masks it, fills server fields, puts columns in table order |
 | `DbValidator.java`, `DbLogFormat.java` | the same for database activity (`kind: "db"`, contract C9) |
@@ -353,8 +386,8 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `Metrics.java` | the counters behind `GET /metrics` |
 | `tools/load_test.py` | the load test (section 8) |
 
-Tests: `mvn test` (98 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
-PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest,
+Tests: `mvn test` (113 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest, the admin API and safe client-list changes,
 Kafka sign-in settings and the production check, S3 signing against AWS's published example and a fake S3), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late
 lines, crashes, half-written files, removal after 400 days, test lines after 1 day). Add
