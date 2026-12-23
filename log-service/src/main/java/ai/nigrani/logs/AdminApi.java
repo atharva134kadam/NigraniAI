@@ -57,7 +57,12 @@ public final class AdminApi implements AutoCloseable {
     public AdminApi start(String host, int port) {
         app = Javalin.create(c -> {
             c.showJavalinBanner = false;
-            c.useVirtualThreads = true;
+            // Ordinary threads, not virtual ones: Jetty's selector loops block in native code and pin their
+            // carrier thread, so with the receiver's server also on virtual threads every carrier can end up
+            // pinned (4 + 4 on an 8-core machine) and this port would accept connections but never answer.
+            // The admin API gets a handful of calls a day; a small ordinary pool is plenty.
+            c.useVirtualThreads = false;
+            c.jetty.threadPool = new org.eclipse.jetty.util.thread.QueuedThreadPool(16, 2, 60_000);
             c.http.maxRequestSize = 1024L * 1024;
         });
         app.get("/admin/clients", guard(ctx -> ctx.json(Map.of("clients", store.list()))));
