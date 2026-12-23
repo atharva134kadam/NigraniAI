@@ -9,12 +9,21 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The live client list, and the only place that changes clients.json while the service runs (AdminApi).
@@ -28,6 +37,10 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>Fields this class doesn't know (a client's "supabase" block, "_about") are kept as they are.</li>
  * </ul>
  * Mappings go to mappings/&lt;client_id&gt;.json next to clients.json.
+ * <p>
+ * Hand edits apply without a restart too: {@link #watch} checks clients.json and the mapping files it names every
+ * few seconds and loads them when they change. A hand edit that can't be read is logged and the running list is
+ * kept. Whoever needs to follow the list (the Supabase pullers) registers with {@link #onChange}.
  */
 public final class ClientStore {
 
@@ -47,23 +60,126 @@ public final class ClientStore {
         }
     }
 
+    private static final Logger LOG = LoggerFactory.getLogger(ClientStore.class);
+
     private final Path file;
     private final Clock clock;
+    private final boolean allowEmpty;
     private final AtomicReference<ClientRegistry> live;
+    private final List<Consumer<ClientRegistry>> listeners = new CopyOnWriteArrayList<>();
+    private String loadedPrint, refusedPrint;
 
-    private ClientStore(Path file, Clock clock, ClientRegistry registry) {
+    private ClientStore(Path file, Clock clock, boolean allowEmpty, ClientRegistry registry) {
         this.file = file.toAbsolutePath();
         this.clock = clock;
+        this.allowEmpty = allowEmpty;
         this.live = new AtomicReference<>(registry);
     }
 
-    /** Open clients.json; a missing file is fine (the first client added creates it). */
+    /** Open clients.json; a missing file or empty list is fine (the first client added creates it). */
     public static ClientStore open(Path file) throws IOException {
-        return open(file, Clock.systemUTC());
+        return open(file, true);
+    }
+
+    /** As above; without {@code allowEmpty} (no admin API) the file must list at least one client. */
+    public static ClientStore open(Path file, boolean allowEmpty) throws IOException {
+        return open(file, Clock.systemUTC(), allowEmpty);
     }
 
     static ClientStore open(Path file, Clock clock) throws IOException {
-        return new ClientStore(file, clock, ClientRegistry.load(file, true));
+        return open(file, clock, true);
+    }
+
+    static ClientStore open(Path file, Clock clock, boolean allowEmpty) throws IOException {
+        ClientStore s = new ClientStore(file, clock, allowEmpty, ClientRegistry.load(file, allowEmpty));
+        s.loadedPrint = s.fingerprint();
+        return s;
+    }
+
+    /** Call {@code l} with the new list after every change: through this class or a hand edit. */
+    public void onChange(Consumer<ClientRegistry> l) {
+        listeners.add(l);
+    }
+
+    /**
+     * Load clients.json again if it or a mapping file it names changed since the last load. A file that can't be
+     * read is logged once and the running list is kept. Returns true when a new list went live.
+     */
+    public synchronized boolean reloadIfChanged() {
+        String print;
+        try {
+            print = fingerprint();
+        } catch (IOException e) {
+            return false;                                   // e.g. a file mid-copy; looked at again next time
+        }
+        if (print.equals(loadedPrint)) return false;
+        ClientRegistry next;
+        try {
+            next = ClientRegistry.load(file, allowEmpty);
+        } catch (IOException | RuntimeException e) {
+            if (!print.equals(refusedPrint)) LOG.warn("{} changed but can't be used, so the running client list is kept: {}", file, e.getMessage());
+            refusedPrint = print;
+            return false;
+        }
+        live.set(next);
+        loadedPrint = print;
+        refusedPrint = null;
+        LOG.info("{} changed: {} clients now ({} switched on)", file, next.all().size(), next.all().stream().filter(c -> c.enabled).count());
+        tell(next);
+        return true;
+    }
+
+    /** Check for hand edits every {@code every}, on a background thread, until the returned handle is closed. */
+    public AutoCloseable watch(Duration every) {
+        ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "clients-watch");
+            t.setDaemon(true);
+            return t;
+        });
+        ex.scheduleWithFixedDelay(() -> {
+            try {
+                reloadIfChanged();
+            } catch (RuntimeException e) {
+                LOG.warn("checking {} failed: {}", file, e.toString());
+            }
+        }, every.toMillis(), every.toMillis(), TimeUnit.MILLISECONDS);
+        return ex::shutdownNow;
+    }
+
+    private void tell(ClientRegistry reg) {
+        for (Consumer<ClientRegistry> l : listeners) {
+            try {
+                l.accept(reg);
+            } catch (RuntimeException e) {
+                LOG.warn("a client-list listener failed: {}", e.toString());
+            }
+        }
+    }
+
+    /** SHA-256 of clients.json and every mapping file it names (a missing file counts as its own state). */
+    private String fingerprint() throws IOException {
+        MessageDigest md;
+        try {
+            md = MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        if (!Files.exists(file)) return "missing";
+        byte[] clients = Files.readAllBytes(file);
+        md.update(clients);
+        try {
+            Path dir = file.getParent();
+            for (JsonNode c : Json.MAPPER.readTree(clients).path("clients")) {
+                String m = c.path("mapping_file").asText("");
+                if (m.isEmpty()) continue;
+                Path mp = dir.resolve(m);
+                md.update(("\0" + m).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                md.update(Files.exists(mp) ? Files.readAllBytes(mp) : new byte[]{-1});
+            }
+        } catch (com.fasterxml.jackson.core.JacksonException e) {
+            md.update(new byte[]{-2});                     // not JSON: still a new state, which reload will refuse
+        }
+        return java.util.HexFormat.of().formatHex(md.digest());
     }
 
     /** The current list; the receiver asks for it on every request, so changes apply at once. */
@@ -208,11 +324,13 @@ public final class ClientStore {
             }
             replace(file, Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(root));
             live.set(ClientRegistry.load(file, true));
+            loadedPrint = fingerprint();
         } catch (IOException | RuntimeException e) {
             restore(file, oldClients);
             if (mapPath != null) restore(mapPath, oldMapping);
             throw e instanceof IOException io ? io : new IOException(e.getMessage(), e);
         }
+        tell(live.get());
     }
 
     private static void restore(Path p, byte[] old) {
