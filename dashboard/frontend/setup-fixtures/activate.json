@@ -7,5 +7,11 @@
     "SHOP_DB_KIND=postgres",
     "SHOP_DB_URL=<the read-only connection URL you tested>"
   ],
-  "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."
+  "next": "Add these lines to the new client's dashboard/.env (with its read-only database settings), then start its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start.",
+  "log_service": {
+    "state": "registered",
+    "key": "nlk_mock_key_for_the_wizard_demo_only_0000",
+    "key_hint": "0000",
+    "ingest_url": "https://logs.example.com/ingest"
+  }
 }

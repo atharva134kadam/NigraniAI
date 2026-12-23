@@ -1,0 +1,7 @@
+{
+  "action": "new_key",
+  "client_id": "cityclinic",
+  "key": "nlk_mock_new_key_for_the_wizard_demo_1111",
+  "key_hint": "1111",
+  "ingest_url": "https://logs.example.com/ingest"
+}
