@@ -123,10 +123,26 @@ public final class Main {
         System.out.println("  { \"client_id\": \"" + clientId + "\", \"key_sha256\": \"" + k[1] + "\", \"rate_limit_per_sec\": 2000, \"mapping_file\": \"mappings/" + clientId + ".json\" }");
     }
 
+    /**
+     * The receiver. With NIGRANI_ADMIN_TOKEN set, the admin API starts too (AdminApi, on NIGRANI_ADMIN_HOST:
+     * NIGRANI_ADMIN_PORT, default 127.0.0.1:8096) and clients can be added while running, so the service may
+     * start with no clients yet.
+     */
     private static void runReceiver(Config cfg) throws Exception {
-        ClientRegistry clients = ClientRegistry.load(cfg.clientsFile());
+        String adminToken = env("NIGRANI_ADMIN_TOKEN", "");
         Topics.ensure(cfg);
-        Receiver r = new Receiver(cfg, clients).start();
+        Receiver r;
+        if (adminToken.isEmpty()) {
+            r = new Receiver(cfg, ClientRegistry.load(cfg.clientsFile())).start();
+        } else {
+            ClientStore store = ClientStore.open(cfg.clientsFile());
+            r = new Receiver(cfg, store::registry).start();
+            String host = env("NIGRANI_ADMIN_HOST", "127.0.0.1");
+            int port = Integer.parseInt(env("NIGRANI_ADMIN_PORT", "8096"));
+            AdminApi admin = new AdminApi(store, r.ingestService(), adminToken).start(host, port);
+            Runtime.getRuntime().addShutdownHook(new Thread(admin::close));
+            LOG.info("admin API on http://{}:{}/admin/clients ({} clients now)", host, port, store.registry().all().size());
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(r::close));
         LOG.info("receiver listening on http://localhost:{}  (POST /ingest, GET /health) → Kafka {} topic {}", cfg.port(), cfg.kafka(), cfg.topic());
     }
@@ -143,7 +159,7 @@ public final class Main {
         IngestService ingest = null;
         int started = 0;
         for (ClientRegistry.Client c : clients.all()) {
-            if (c.supabase == null) continue;
+            if (c.supabase == null || !c.enabled) continue;
             String token = env(c.supabase.tokenEnv(), "");
             if (token.isEmpty()) {
                 LOG.warn("supabase {}: {} is not set, so its Supabase logs are not fetched", c.id, c.supabase.tokenEnv());

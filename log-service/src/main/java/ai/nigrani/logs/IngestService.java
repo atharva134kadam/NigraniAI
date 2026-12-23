@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +47,17 @@ public final class IngestService {
     private final Producer<String, String> producer;
     private final String topic;
     private long acceptedTotal, rejectedTotal;
+    private final Map<String, Stats> perClient = new java.util.HashMap<>();
+
+    /** One client's lines since this process started, for the admin API's status (AdminApi). */
+    public record ClientStats(long accepted, long acceptedTest, long rejected, Instant lastAcceptedAt,
+                              Instant lastTestAt, String lastRejectReason) {}
+
+    private static final class Stats {
+        long accepted, acceptedTest, rejected;
+        Instant lastAcceptedAt, lastTestAt;
+        String lastRejectReason;
+    }
 
     public IngestService(Producer<String, String> producer, String topic) {
         this.producer = producer;
@@ -112,6 +124,7 @@ public final class IngestService {
             acceptedTotal += rows.size();
             rejectedTotal += rejected.size();
         }
+        note(client.id, rows.size(), "test".equals(source), rejected);
         int db = 0, masked = 0;
         for (int i = 0; i < rows.size(); i++) {
             if (DATABASE.equals(tables.get(i))) db++;
@@ -170,6 +183,7 @@ public final class IngestService {
             acceptedTotal += recs.size();
             rejectedTotal += rejected.size();
         }
+        note(client.id, recs.size(), test, rejected);
         counted(client.id, 0, recs.size(), rejected.size(), masked, read.dropped(), format);
         return new Outcome(202, recs.size(), rejected, null, read.dropped());
     }
@@ -226,6 +240,7 @@ public final class IngestService {
             acceptedTotal += recs.size();
             rejectedTotal += rejected.size();
         }
+        note(clientId, recs.size(), false, rejected);
         counted(clientId, recs.size() - db, db, rejected.size(), masked, 0, null);
         return recs.size();
     }
@@ -237,6 +252,33 @@ public final class IngestService {
         Metrics.add("nigrani_lines_rejected_total", rejected, "client", client);
         Metrics.add("nigrani_lines_masked_total", masked, "client", client);
         if (format != null) Metrics.add("nigrani_lines_dropped_total", dropped, "client", client, "format", format);
+    }
+
+    /** Count one request's lines for {@code client}: accepted ones (test lines apart) and the last refusal. */
+    private synchronized void note(String client, int accepted, boolean test, List<Reject> rejected) {
+        Stats st = perClient.computeIfAbsent(client, k -> new Stats());
+        Instant now = Instant.now();
+        if (accepted > 0) {
+            if (test) {
+                st.acceptedTest += accepted;
+                st.lastTestAt = now;
+            } else {
+                st.accepted += accepted;
+                st.lastAcceptedAt = now;
+            }
+        }
+        st.rejected += rejected.size();
+        if (!rejected.isEmpty()) {
+            String r = rejected.get(rejected.size() - 1).reason();
+            st.lastRejectReason = r == null ? null : r.length() > 200 ? r.substring(0, 200) : r;
+        }
+    }
+
+    /** {@code client}'s counts since this process started (all zero if it has sent nothing). */
+    public synchronized ClientStats stats(String client) {
+        Stats st = perClient.get(client);
+        if (st == null) return new ClientStats(0, 0, 0, null, null, null);
+        return new ClientStats(st.accepted, st.acceptedTest, st.rejected, st.lastAcceptedAt, st.lastTestAt, st.lastRejectReason);
     }
 
     public synchronized long acceptedTotal() { return acceptedTotal; }

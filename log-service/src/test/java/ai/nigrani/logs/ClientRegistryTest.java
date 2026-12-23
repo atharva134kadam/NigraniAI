@@ -46,4 +46,25 @@ class ClientRegistryTest {
         Files.writeString(f, "{\"clients\":[]}");
         assertThrows(IOException.class, () -> ClientRegistry.load(f));
     }
+
+    @Test
+    void aSwitchedOffClientsKeyIsRefused(@TempDir Path dir) throws Exception {
+        String[] k = ClientRegistry.newKey();
+        Files.writeString(dir.resolve("clients.json"),
+                "{\"clients\":[{\"client_id\":\"c1\",\"key_sha256\":\"" + k[1] + "\",\"enabled\":false}]}");
+        ClientRegistry reg = ClientRegistry.load(dir.resolve("clients.json"));
+        assertFalse(reg.authenticate(k[0]).isPresent());
+        assertFalse(reg.find("c1").orElseThrow().enabled);
+    }
+
+    @Test
+    void anEmptyListIsFineOnlyWhenAllowed(@TempDir Path dir) throws Exception {
+        Path f = dir.resolve("clients.json");
+        assertTrue(ClientRegistry.load(f, true).all().isEmpty(), "missing file, admin API on");
+        Files.writeString(f, "{\"clients\":[]}");
+        assertTrue(ClientRegistry.load(f, true).all().isEmpty());
+        String h = "ab".repeat(32);
+        Files.writeString(f, "{\"clients\":[{\"client_id\":\"c1\",\"key_sha256\":\"" + h + "\"},{\"client_id\":\"c1\",\"key_sha256\":\"" + h + "\"}]}");
+        assertThrows(IOException.class, () -> ClientRegistry.load(f, true), "an id listed twice");
+    }
 }
