@@ -5117,7 +5117,7 @@ def setup_activate(user, body=None):
                 raise setup_api.SetupError("not activated: this database login can write; confirm on Connect database that NigraniAI only reads")
         target = setup_api.write_client(Path(CLIENT_CFG["dir"]).parent, draft, sets)
         d["activated"] = {"at": now_iso(), "by": user, "client_dir": str(target)}
-        logs = _register_logs(user, draft["client"]["client_id"], draft["client"]["logs"]["source"], draft["log_mapping"])
+        logs = _register_logs(user, draft["client"]["client_id"], draft["client"]["logs"], draft["log_mapping"])
         if logs.get("key_hint"):
             d["activated"]["log_service"] = {"at": now_iso(), "key_hint": logs["key_hint"]}
         write_tracked(SETUP_DIR / "draft.json", json.dumps(d, indent=1))
@@ -5139,26 +5139,39 @@ def setup_activate(user, body=None):
                     "its copy of NigraniAI: version 1 of each rule set is created from the client folder on first start."}
 
 
-def _register_logs(user, cid, source, mapping):
+def _register_logs(user, cid, logs, mapping):
     """Activate: register the client with the log service, so its key works at once. Returns what the wizard
     shows: {"state": "registered", key, key_hint, ingest_url} (the key once, kept nowhere), "updated" (the
     client already existed: mapping updated, key unchanged), "manual" (the admin API isn't set up: keygen by
     hand), "failed" (with the reason; the client folder is written anyway and Connect logs can try again) or
-    "not_used" (logs aren't sent to the log service)."""
-    if source != "log_service":
+    "not_used" (logs aren't sent to the log service). With logs.supabase, the log service also fetches the
+    client's own Supabase logs once its admin adds the access token (the reply's "supabase" says where)."""
+    if logs.get("source") != "log_service":
         return {"state": "not_used"}
     if not log_service.enabled():
-        return {"state": "manual", "problems": log_service.problems()}
+        return {"state": "manual", "problems": log_service.problems(), **_supabase_reply(cid, logs)}
     try:
-        r = log_service.register(cid, mapping)
+        r = log_service.register(cid, mapping, supabase=logs.get("supabase"))
     except log_service.LogServiceError as e:
         audit(user, "setup.log_service", f"registering {cid} failed: {e}")
         return {"state": "failed", "error": str(e)}
     if r.get("key"):
-        audit(user, "setup.log_service", f"registered {cid} with the log service (key ending {r.get('key_hint')})")
-        return {"state": "registered", **log_service.key_reply(r)}
-    audit(user, "setup.log_service", f"{cid} was already registered; its log mapping was updated, key unchanged")
-    return {"state": "updated", "key_hint": r.get("key_hint"), "ingest_url": log_service.settings()["ingest_url"]}
+        audit(user, "setup.log_service", f"registered {cid} with the log service (key ending {r.get('key_hint')})" + _supabase_note(logs))
+        return {"state": "registered", **log_service.key_reply(r), **_supabase_reply(cid, logs)}
+    audit(user, "setup.log_service", f"{cid} was already registered; its log mapping was updated, key unchanged" + _supabase_note(logs))
+    return {"state": "updated", "key_hint": r.get("key_hint"), "ingest_url": log_service.settings()["ingest_url"],
+            **_supabase_reply(cid, logs)}
+
+
+def _supabase_note(logs):
+    sb = logs.get("supabase")
+    return f"; Supabase logs of project {sb['project_ref']} ({', '.join(sb['logs'])}) fetched by the log service" if sb else ""
+
+
+def _supabase_reply(cid, logs):
+    """Where the log service's admin puts the Supabase access token (never through the dashboard)."""
+    sb = logs.get("supabase")
+    return {"supabase": {**sb, "token_env": log_service.token_env(cid)}} if sb else {}
 
 
 def _log_target():
@@ -5168,9 +5181,9 @@ def _log_target():
         if not d or not d.get("activated"):
             raise setup_api.SetupError("activate the setup first; the client is registered with the log service on Activate")
         draft = setup_api.normalise_draft(d)
-        return draft["client"]["client_id"], draft["client"]["logs"]["source"], draft["log_mapping"]
+        return draft["client"]["client_id"], draft["client"]["logs"], draft["log_mapping"]
     mapping = setup_api.folder_files(CLIENT_CFG["dir"]).get("log-mapping.json") or {}
-    return CLIENT_ID, CLIENT["logs"]["source"], mapping
+    return CLIENT_ID, CLIENT["logs"], mapping
 
 
 def setup_log_key(user, body):
@@ -5179,17 +5192,17 @@ def setup_log_key(user, body):
     action = str((body or {}).get("action") or "")
     if action not in ("connect", "new_key", "disable", "enable"):
         raise setup_api.SetupError("action must be connect, new_key, disable or enable")
-    cid, source, mapping = _log_target()
-    if source != "log_service":
+    cid, logs, mapping = _log_target()
+    if logs.get("source") != "log_service":
         raise setup_api.SetupError("this client's logs don't go to the log service (Logs step)")
     if not log_service.enabled():
         raise setup_api.SetupError("this copy of NigraniAI can't reach the log service's admin API: set NIGRANI_LOG_SERVICE_ADMIN_URL "
                                    "and NIGRANI_LOG_SERVICE_ADMIN_TOKEN, or make the key by hand with keygen")
     try:
         if action == "connect":
-            r = log_service.register(cid, mapping)
-            audit(user, "setup.log_service", f"{cid}: " + (f"registered (key ending {r.get('key_hint')})" if r.get("key") else "mapping sent again, key unchanged"))
-            return {"action": action, "client_id": cid, "created": bool(r.get("key")), **log_service.key_reply(r)}
+            r = log_service.register(cid, mapping, supabase=logs.get("supabase"))
+            audit(user, "setup.log_service", f"{cid}: " + (f"registered (key ending {r.get('key_hint')})" if r.get("key") else "mapping sent again, key unchanged") + _supabase_note(logs))
+            return {"action": action, "client_id": cid, "created": bool(r.get("key")), **log_service.key_reply(r), **_supabase_reply(cid, logs)}
         if action == "new_key":
             r = log_service.new_key(cid)
             audit(user, "setup.log_service", f"{cid}: new key (ending {r.get('key_hint')}); the old key no longer works")
@@ -5206,19 +5219,21 @@ def _push_log_mapping(user, current, new):
     """Edit setup and rollback: send a changed log mapping to the log service before the folder changes, so the
     two never disagree. A refusal stops the change (nothing is written). Returns the key reply when the client
     was new to the log service (e.g. its logs were just switched to it), else None."""
-    if ((new.get("client.json") or {}).get("logs") or {}).get("source") != "log_service":
+    new_logs = (new.get("client.json") or {}).get("logs") or {}
+    if new_logs.get("source") != "log_service":
         return None
-    was = ((current.get("client.json") or {}).get("logs") or {}).get("source")
-    if was == "log_service" and current.get("log-mapping.json") == new.get("log-mapping.json"):
+    was = (current.get("client.json") or {}).get("logs") or {}
+    if (was.get("source") == "log_service" and current.get("log-mapping.json") == new.get("log-mapping.json")
+            and was.get("supabase") == new_logs.get("supabase")):
         return None
     if not log_service.enabled():
         return None                                # the manual way: copy log-mapping.json to the log service by hand
     cid = (new.get("client.json") or {}).get("client_id") or CLIENT_ID
     try:
-        r = log_service.register(cid, new.get("log-mapping.json") or {})
+        r = log_service.register(cid, new.get("log-mapping.json") or {}, supabase=new_logs.get("supabase"))
     except log_service.LogServiceError as e:
-        raise setup_api.SetupError(f"not changed: the log service didn't take the new log mapping: {e}")
-    audit(user, "setup.log_service", f"{cid}: log mapping sent" + (f"; registered (key ending {r.get('key_hint')})" if r.get("key") else ""))
+        raise setup_api.SetupError(f"not changed: the log service didn't take the new log settings: {e}")
+    audit(user, "setup.log_service", f"{cid}: log settings sent" + (f"; registered (key ending {r.get('key_hint')})" if r.get("key") else "") + _supabase_note(new_logs))
     return log_service.key_reply(r) if r.get("key") else None
 
 
@@ -5340,7 +5355,11 @@ def _log_service_status(cid):
         return {**base, "registered": False}
     keep = ("enabled", "key_hint", "key_created_at", "accepted", "accepted_test", "rejected", "last_accepted_at",
             "last_test_at", "last_reject_reason", "rate_limit_per_sec")
-    return {**base, "registered": True, **{k: st.get(k) for k in keep}}
+    out = {**base, "registered": True, **{k: st.get(k) for k in keep}}
+    sb = st.get("supabase")
+    if isinstance(sb, dict):     # where its Supabase logs come from, and how the puller is doing (never the token)
+        out["supabase"] = {k: sb.get(k) for k in ("project_ref", "logs", "every_seconds", "token_env", "puller")}
+    return out
 
 
 # ---------------------------------------------------------------- HTTP

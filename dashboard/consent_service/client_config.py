@@ -120,7 +120,39 @@ def _client(f: _File) -> dict:
                        "env_prefix": f.text(db, "env_prefix", "database.", pattern=re.compile(r"^[A-Z][A-Z0-9_]{0,30}_$"))}
     logs = f.obj(d, "logs", "", required=False) or {}
     out["logs"] = {"source": f.text(logs, "source", "logs.", required=False, choices=LOG_SOURCES) or "guardrail_tables"}
+    if logs.get("supabase") is not None:
+        if out["logs"]["source"] != "log_service":
+            f.fail("logs.supabase", "needs logs.source log_service: the log service is what fetches Supabase logs")
+        try:
+            out["logs"]["supabase"] = supabase_logs(logs["supabase"])
+        except ValueError as e:
+            f.fail("logs.supabase", str(e))
     return out
+
+
+SUPABASE_LOG_KINDS = ("api", "auth", "postgres")
+
+
+def supabase_logs(block) -> dict:
+    """Where the log service fetches a client's own Supabase logs: {project_ref, logs, every_seconds,
+    backfill_hours}. The access token is never part of it: the log service's admin keeps it on that server.
+    Raises ValueError with a message that can be shown."""
+    if not isinstance(block, dict):
+        raise ValueError("must be an object")
+    ref = str(block.get("project_ref") or "").strip()
+    if not re.fullmatch(r"[a-z0-9]{10,40}", ref):
+        raise ValueError("project_ref must be the project's id: the abcd… in https://abcd….supabase.co")
+    kinds = block.get("logs", list(SUPABASE_LOG_KINDS))
+    if not isinstance(kinds, list) or not kinds or any(k not in SUPABASE_LOG_KINDS for k in kinds):
+        raise ValueError("logs must list one or more of " + ", ".join(SUPABASE_LOG_KINDS))
+
+    def whole(key, default, lo, hi):
+        v = block.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            raise ValueError(f"{key} must be a whole number from {lo} to {hi}")
+        return v
+    return {"project_ref": ref, "logs": [k for k in SUPABASE_LOG_KINDS if k in kinds],
+            "every_seconds": whole("every_seconds", 60, 15, 3600), "backfill_hours": whole("backfill_hours", 1, 0, 168)}
 
 
 def _link(f: _File, item, where) -> dict:

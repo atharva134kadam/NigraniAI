@@ -134,4 +134,19 @@ class AdminApiTest {
         assertEquals(400, call("PUT", "/admin/clients/Bad_Name", registerBody()).statusCode());
         assertFalse(Files.exists(dir.resolve("clients.json")), "nothing was written");
     }
+
+    @Test
+    void supabaseSettingsGoInAndStatusShowsThePuller() throws Exception {
+        api.pullers(id -> java.util.Map.of("token_set", false, "running", false));
+        String body = "{\"mapping\":" + ClientStoreTest.mapping() + ",\"supabase\":{\"project_ref\":\"abcdefghijklmnopqrst\",\"logs\":[\"auth\"]}}";
+        assertEquals(201, call("PUT", "/admin/clients/c1", body).statusCode());
+        JsonNode st = json(call("GET", "/admin/clients/c1/status", null));
+        assertEquals("NIGRANI_SUPABASE_TOKEN_C1", st.get("supabase").get("token_env").asText());
+        assertFalse(st.get("supabase").get("puller").get("token_set").asBoolean());
+        HttpResponse<String> bad = call("PUT", "/admin/clients/c1", "{\"mapping\":" + ClientStoreTest.mapping() + ",\"supabase\":{\"project_ref\":\"x\"}}");
+        assertEquals(400, bad.statusCode());
+        assertTrue(json(bad).get("error").asText().startsWith("supabase:"));
+        assertEquals(200, call("PUT", "/admin/clients/c1", "{\"mapping\":" + ClientStoreTest.mapping() + ",\"supabase\":null}").statusCode());
+        assertTrue(json(call("GET", "/admin/clients/c1/status", null)).get("supabase").isNull());
+    }
 }

@@ -26,7 +26,8 @@ import java.util.Map;
  * <pre>
  *   GET  /admin/clients                  every client (no keys, no hashes)
  *   GET  /admin/clients/{id}             one client
- *   PUT  /admin/clients/{id}             {"mapping": {…log-mapping.json…}, "rate_limit_per_sec"?: n}
+ *   PUT  /admin/clients/{id}             {"mapping": {…log-mapping.json…}, "rate_limit_per_sec"?: n,
+ *                                         "supabase"?: {project_ref, logs?, every_seconds?, backfill_hours?} | null}
  *                                        → 201 {client_id, created: true, key, key_hint} for a new client
  *                                        → 200 {client_id, created: false, key_hint} when only the mapping changed
  *   POST /admin/clients/{id}/key         a new key; the old one stops working → {client_id, key, key_hint}
@@ -34,6 +35,8 @@ import java.util.Map;
  *   POST /admin/clients/{id}/enable      accept them again
  *   GET  /admin/clients/{id}/status      the client, plus lines since this process started:
  *                                        {accepted, accepted_test, rejected, last_accepted_at, last_test_at, last_reject_reason}
+ *                                        and, with a Supabase block, supabase.puller {token_set, running, last_success,
+ *                                        last_error, lines}
  * </pre>
  */
 public final class AdminApi implements AutoCloseable {
@@ -43,6 +46,7 @@ public final class AdminApi implements AutoCloseable {
     private final ClientStore store;
     private final IngestService ingest;
     private final byte[] want;
+    private volatile java.util.function.Function<String, Map<String, Object>> pullerInfo;
     private Javalin app;
 
     public AdminApi(ClientStore store, IngestService ingest, String token) {
@@ -52,6 +56,12 @@ public final class AdminApi implements AutoCloseable {
         this.store = store;
         this.ingest = ingest;
         this.want = ("Bearer " + token.trim()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Where status finds a client's Supabase puller facts (Pullers::info), when pullers run in this process. */
+    public AdminApi pullers(java.util.function.Function<String, Map<String, Object>> info) {
+        this.pullerInfo = info;
+        return this;
     }
 
     public AdminApi start(String host, int port) {
@@ -123,7 +133,7 @@ public final class AdminApi implements AutoCloseable {
         JsonNode rate = body.get("rate_limit_per_sec");
         if (rate != null && !rate.isNull() && !(rate.isIntegralNumber() && rate.canConvertToInt())) throw new ClientStore.Refused(400, "rate_limit_per_sec must be a whole number");
         String id = ctx.pathParam("id");
-        ClientStore.Result r = store.register(id, body.get("mapping"), rate == null || rate.isNull() ? null : rate.asInt());
+        ClientStore.Result r = store.register(id, body.get("mapping"), rate == null || rate.isNull() ? null : rate.asInt(), body.get("supabase"));
         LOG.info("admin: client {} {} (key ending {})", id, r.created() ? "added" : "mapping updated", r.keyHint());
         ctx.status(r.created() ? 201 : 200).json(result(r));
     }
@@ -153,6 +163,8 @@ public final class AdminApi implements AutoCloseable {
         out.put("last_accepted_at", s.lastAcceptedAt() == null ? null : s.lastAcceptedAt().toString());
         out.put("last_test_at", s.lastTestAt() == null ? null : s.lastTestAt().toString());
         out.put("last_reject_reason", s.lastRejectReason());
+        var info = pullerInfo;
+        if (out.hasNonNull("supabase") && info != null) ((ObjectNode) out.get("supabase")).set("puller", Json.MAPPER.valueToTree(info.apply(id)));
         ctx.json(out);
     }
 

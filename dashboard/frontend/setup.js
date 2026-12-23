@@ -145,9 +145,10 @@ const Setup = (() => {
     const c = st.client || {};
     d.client = {
       name: c.name || "", template: c.template || "", industry: c.industry || "", description: c.description || "",
+      ...(st.mode === "edit" && c.client_id ? { client_id: c.client_id } : {}),       // a live client's id never changes
       principal_label: c.principal_label || { singular: c.singular || "", plural: c.plural || "" },
       database: { kind: c.database?.kind || c.db_kind || "", env_prefix: c.database?.env_prefix || "SHOP_" },
-      logs: { source: c.logs?.source || st.log_mapping?.source || "guardrail_tables" },
+      logs: { source: c.logs?.source || st.log_mapping?.source || "guardrail_tables", ...(c.logs?.supabase ? { supabase: c.logs.supabase } : {}) },
     };
     const em = st.entity_map || {};
     const v1er = em.erasure || {};
@@ -610,6 +611,7 @@ const Setup = (() => {
               <p>Your apps, or a log shipper such as Fluent Bit or Vector, send lines to the log service.
                 <b>When you activate, NigraniAI registers <code>${esc(clientId())}</code> with the log service and shows its API key once</b>, with settings ready to paste, then waits for the first line.</p>`}
             </section>
+            ${supabaseLogsBox()}
             <section class="panel log-box" id="auditBox">${auditBox()}</section>
           </div>
           <div class="log-btns"><button type="button" class="btn ghost sm" data-act="check-logs">Check logs are arriving</button><span id="logCheckResult" class="test-result" hidden></span></div>
@@ -786,9 +788,72 @@ const Setup = (() => {
       </section>`;
   }
 
+  // Supabase keeps its own API, auth and database logs; the log service can fetch them (SupabasePuller).
+  // The project id is guessed from the connection; the access token is never typed here.
+  function projectRef() {
+    const c = S.conn || {};
+    const m = String(c.supabase_url || "").match(/^https:\/\/([a-z0-9]{10,40})\.supabase\.co/i)
+      || String(c.db_url || "").match(/\/\/[^.:@/]+\.([a-z0-9]{10,40})[:@]/i)
+      || String(c.db_url || "").match(/@db\.([a-z0-9]{10,40})\.supabase\.co/i);
+    return m ? m[1].toLowerCase() : "";
+  }
+  const tokenEnv = () => "NIGRANI_SUPABASE_TOKEN_" + clientId().toUpperCase().replace(/-/g, "_");
+
+  function tokenHelp(env) {
+    return `<p class="muted">Supabase only gives these logs to an <b>access token</b>, which is never typed into this wizard. Your NigraniAI admin makes one at
+        <code>supabase.com/dashboard/account/tokens</code> and puts it on the log service's server, either as the environment variable <code>${esc(env)}</code>
+        or as a file <code>config/secrets/${esc(env)}</code> holding only the token (readable by the log service alone). It's picked up within 30 seconds; no restart.</p>
+      <p class="muted">Give the token the least access Supabase offers: this project only, logs read-only. A token with more access can manage every project its account can see, so if it can't be limited, make it from an account that is a member of this project only.</p>`;
+  }
+
+  function supabaseLogsBox() {
+    const sb = S.draft.client.logs.supabase;
+    const kind = S.conn?.kind || S.draft.client.database.kind;
+    if (kind !== "supabase" && !sb) return "";
+    const kinds = sb?.logs || ["api", "auth", "postgres"];
+    const every = sb?.every_seconds || 60;
+    const puller = S.edit ? S.logSvc?.supabase?.puller : null;
+    return `<section class="panel log-box" id="sbLogsBox"><h4>4 · Your Supabase project's own logs (optional)</h4>
+        <label class="check"><input type="checkbox" name="sb_on" ${sb ? "checked" : ""}><span>Also fetch this project's logs from Supabase: who signed in, API requests and database errors</span></label>
+        <div id="sbOpts" ${sb ? "" : "hidden"}>
+          <div class="grid-2">
+            <label><span>Project id</span><input type="text" name="sb_ref" value="${esc(sb?.project_ref || projectRef())}" pattern="[a-z0-9]{10,40}" maxlength="40" placeholder="the abcd… in https://abcd….supabase.co" spellcheck="false"></label>
+            <label><span>Fetch every</span><select name="sb_every">${[[30, "30 seconds"], [60, "minute"], [300, "5 minutes"], [900, "15 minutes"]].map(([v, l]) => `<option value="${v}" ${every === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          </div>
+          <fieldset class="field"><legend>Which logs</legend>
+            ${[["auth", "Sign-ins and accounts (auth)"], ["api", "API requests (edge)"], ["postgres", "Database errors and slow queries (postgres)"]].map(([v, l]) =>
+              `<label class="check"><input type="checkbox" name="sb_kind" value="${v}" ${kinds.includes(v) ? "checked" : ""}><span>${l}</span></label>`).join("")}
+          </fieldset>
+          ${tokenHelp(sb?.token_env || tokenEnv())}
+          <p id="sbPuller">${pullerText(puller)}</p>
+        </div>
+      </section>`;
+  }
+
+  // Edit setup: how the log service's Supabase puller for this client is doing.
+  function pullerText(p) {
+    if (!p) return "";
+    return p.running
+      ? `<span class="rt-pill ok">Fetching</span> ${p.last_success ? `last fetched ${esc(atText(p.last_success))}` : "first fetch on its way"} · ${(p.lines || 0).toLocaleString("en-IN")} lines${p.last_error ? ` · <span class="test-result bad">last error: ${esc(p.last_error)}</span>` : ""}`
+      : `<span class="rt-pill bad">Not fetching yet</span> ${p.token_set ? "the log service starts it within 30 seconds" : "waiting for the access token on the log service's server"}`;
+  }
+
+  // After Activate: where the Supabase token goes (the log service fetches the logs once it's there).
+  function activatedSupabase(ls) {
+    const sb = ls?.supabase;
+    if (!sb) return "";
+    return `<section class="panel log-box"><h4>Supabase logs: one step left for your NigraniAI admin</h4>
+        <p>The log service will fetch the <b>${esc(sb.logs.join(", "))}</b> logs of project <code>${esc(sb.project_ref)}</code> every ${esc(String(sb.every_seconds))} seconds once it has the access token.</p>
+        ${tokenHelp(sb.token_env)}</section>`;
+  }
+
   // Activate's answer about the log service (POST /api/setup/activate → log_service).
   function activatedLogs(ls) {
     if (!ls || ls.state === "not_used") return "";
+    return activatedLogsMain(ls) + activatedSupabase(ls);
+  }
+
+  function activatedLogsMain(ls) {
     if (ls.state === "registered") return keyPanel(ls) + (ls.key && !S.activated.restarting ? waitPanel() : "");
     if (ls.state === "updated" || ls.state === "done") return `<section class="panel log-box"><h4>Logs</h4>
         <p><code>${esc(clientId())}</code> is registered with the log service; its key ends <code>…${esc(ls.key_hint || "")}</code>. Keys are shown only once: make a new one if you need it (the old one stops working).</p>
@@ -834,6 +899,8 @@ const Setup = (() => {
     catch (e) { S.logSvc = { error: e.message }; }
     const box = $("logKeyBox");
     if (box) box.innerHTML = editKeyBox();
+    const sp = $("sbPuller");
+    if (sp) sp.innerHTML = pullerText(S.logSvc?.supabase?.puller);
   }
 
   async function logKey(action) {
@@ -939,7 +1006,7 @@ const Setup = (() => {
   const DRY_SAMPLE = 20;
   const TITLE = { dashboard: "Dashboard", telemetry: "Log Telemetry", consent: "Consent & Purpose", datamap: "Data map", retention: "Retention",
                   breach: "Breach Response", anomaly: "Anomaly detection", readiness: "DPDP readiness", evidence: "Evidence & audit" };
-  const clientId = () => String(S.draft.client.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63) || "<client id>";
+  const clientId = () => S.draft.client.client_id || String(S.draft.client.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63) || "<client id>";
 
   // Remove and return the value at a field name: the literal key first, then a dotted nested path.
   function take(o, path) {
@@ -1061,6 +1128,14 @@ const Setup = (() => {
     if (!f) return;
     const src = f.querySelector('[name="log_source"]:checked')?.value || "guardrail_tables";
     S.draft.client.logs = { source: src };
+    const on = f.querySelector('[name="sb_on"]');
+    if (src === "log_service" && on?.checked) {
+      S.draft.client.logs.supabase = {
+        project_ref: f.querySelector('[name="sb_ref"]').value.trim().toLowerCase(),
+        logs: [...f.querySelectorAll('[name="sb_kind"]:checked')].map((x) => x.value),
+        every_seconds: Number(f.querySelector('[name="sb_every"]').value) || 60,
+      };
+    }
     S.sampleText = f.querySelector('[name="sample"]')?.value ?? S.sampleText;
     const lm = S.draft.log_mapping, fields = {}, levels = {};
     f.querySelectorAll("[data-map]").forEach((r) => { const t = r.querySelector('[name="m_theirs"]').value.trim(); if (t) fields[t] = r.querySelector('[name="m_ours"]').value; });
@@ -1741,6 +1816,7 @@ const Setup = (() => {
         return;
       }
       if (t.name === "log_source") $("logServiceOpts").hidden = t.value !== "log_service";
+      if (t.name === "sb_on") $("sbOpts").hidden = !t.checked;
     });
   }
 

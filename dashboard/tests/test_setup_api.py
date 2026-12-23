@@ -114,6 +114,18 @@ class Drafting(unittest.TestCase):
         self.assertEqual(d["consent"], {"notice_version": "privacy_notice_version", "consented_at": "consented_at"})
         self.assertNotIn("SECRET", json.dumps(d), "connection settings never reach the draft")
 
+    def test_supabase_log_settings_in_the_draft(self):
+        raw = copy.deepcopy(WIZARD_DRAFT)
+        raw["client"]["logs"] = {"source": "log_service", "supabase": {"project_ref": "abcdefghijklmnopqrst", "logs": ["api"], "token": "sbp_x"}}
+        d = sa.normalise_draft(raw)
+        self.assertEqual(d["client"]["logs"]["supabase"], {"project_ref": "abcdefghijklmnopqrst", "logs": ["api"], "every_seconds": 60, "backfill_hours": 1})
+        self.assertNotIn("sbp_x", json.dumps(d), "only the known fields are kept")
+        raw["client"]["logs"]["source"] = "guardrail_tables"
+        self.assertNotIn("supabase", sa.normalise_draft(raw)["client"]["logs"], "only with the log service")
+        raw["client"]["logs"] = {"source": "log_service", "supabase": {"project_ref": "BAD"}}
+        problems = sa.check_draft(sa.normalise_draft(raw), [], None)
+        self.assertTrue(any("project_ref" in p for p in problems), problems)
+
     def test_checks_names_against_the_database(self):
         self.assertEqual(sa.check_draft(self.draft, [HEALTHCARE], self.discovered), [])
         bad = copy.deepcopy(self.draft)
