@@ -117,8 +117,14 @@ class LogServiceTest(unittest.TestCase):
             sent = FakeAdmin.calls[-1][2]
             self.assertEqual(sent["mapping"]["config_version"], 1, "always sent as config version 1")
             self.assertEqual(sent["mapping"]["fields"], {"msg": "message"})
+            self.assertNotIn("supabase", sent, "left out: the log service keeps what it has")
             again = ls.register("hotel", {"fields": {}})
             self.assertFalse(again["created"])
+            ls.register("hotel", {"fields": {}}, supabase={"project_ref": "abcdefghijklmnopqrst", "logs": ["auth"]})
+            self.assertEqual(FakeAdmin.calls[-1][2]["supabase"], {"project_ref": "abcdefghijklmnopqrst", "logs": ["auth"]})
+            ls.register("hotel", {"fields": {}}, supabase=None)
+            self.assertIsNone(FakeAdmin.calls[-1][2]["supabase"], "None is sent: stop fetching")
+            self.assertEqual(ls.token_env("city-hotel"), "NIGRANI_SUPABASE_TOKEN_CITY_HOTEL")
             self.assertNotIn("key", again)
             self.assertEqual(ls.key_reply(r), {"key": "nlk_secretkey_ab12", "key_hint": "ab12",
                                                "ingest_url": "https://logs.example.com/ingest"})

@@ -2364,6 +2364,9 @@ body.setup-mode #nav [data-view]:not([data-view="setup"]){display:none}
 .log-box{padding:16px;display:flex;flex-direction:column;gap:10px}
 .log-box h4{margin:0;font-size:14px}
 .log-box p{margin:0}
+.log-box label.check{display:flex;align-items:center;gap:8px}
+#sbOpts{display:flex;flex-direction:column;gap:10px}
+#sbOpts[hidden]{display:none}
 .log-box textarea{width:100%;font-family:var(--mono,ui-monospace,monospace);font-size:12px}
 .log-box pre{margin:0;padding:10px 12px;border-radius:8px;background:var(--surface-2);font-size:12px;overflow:auto}
 .log-btns{display:flex;flex-wrap:wrap;align-items:center;gap:8px}

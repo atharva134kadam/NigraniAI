@@ -345,6 +345,12 @@ def normalise_draft(body: dict) -> dict:
                      "env_prefix": (c.get("database") or {}).get("env_prefix") or "SHOP_"},
         "logs": {"source": (c.get("logs") or {}).get("source") or (body.get("log_mapping") or {}).get("source") or "guardrail_tables"},
     }
+    sb = (c.get("logs") or {}).get("supabase")
+    if sb and client["logs"]["source"] == "log_service":
+        try:
+            client["logs"]["supabase"] = client_config.supabase_logs(sb)
+        except ValueError:
+            client["logs"]["supabase"] = sb                    # kept as typed, so Check says what is wrong
     em = copy.deepcopy(body.get("entity_map") or {})
     consent = {}
     if is_v2(em):                                          # contract C6: people, links with paths, categories

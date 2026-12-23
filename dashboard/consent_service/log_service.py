@@ -96,13 +96,26 @@ def _path(client_id, tail=""):
     return "/admin/clients/" + urllib.parse.quote(client_id) + tail
 
 
-def register(client_id, mapping, rate=None):
+_KEEP = object()
+
+
+def register(client_id, mapping, rate=None, supabase=_KEEP):
     """Add the client with its mapping, or update the mapping of one that exists.
+    supabase: where the log service fetches the client's own Supabase logs ({project_ref, logs, every_seconds,
+    backfill_hours}), None to stop fetching them, or left out to keep what it has.
     Returns {client_id, created, key_hint, key?}: key only when the client is new."""
     body = {"mapping": {"config_version": 1, **{k: v for k, v in (mapping or {}).items() if k != "config_version"}}}
     if rate is not None:
         body["rate_limit_per_sec"] = int(rate)
+    if supabase is not _KEEP:
+        body["supabase"] = supabase
     return _call("PUT", _path(client_id), body)[1]
+
+
+def token_env(client_id):
+    """The name the log service looks for a client's Supabase access token under: an environment variable, or a
+    file of that name in its secrets folder (config/secrets/ next to clients.json)."""
+    return "NIGRANI_SUPABASE_TOKEN_" + str(client_id).upper().replace("-", "_")
 
 
 def new_key(client_id):

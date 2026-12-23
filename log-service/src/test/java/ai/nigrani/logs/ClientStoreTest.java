@@ -101,7 +101,7 @@ class ClientStoreTest {
         assertTrue(saved.contains("hand-made") && saved.contains("NIGRANI_SUPABASE_TOKEN_SHOPSMART"));
         assertTrue(store.registry().authenticate(k[0]).isPresent(), "the hand-made client still works");
         assertNull(store.describe("shopsmart").orElseThrow().get("key_hint").textValue());
-        assertTrue(store.describe("shopsmart").orElseThrow().get("supabase").asBoolean());
+        assertEquals("abcdefghijklmnopqrst", store.describe("shopsmart").orElseThrow().get("supabase").get("project_ref").asText());
         assertFalse(store.describe("shopsmart").orElseThrow().toString().contains(k[1]), "the hash is never shown");
     }
 
@@ -112,9 +112,50 @@ class ClientStoreTest {
         // someone breaks c1's mapping file by hand; the next change can't be read back, so nothing changes
         Files.writeString(dir.resolve("mappings/c1.json"), "{\"config_version\": 2}");
         assertThrows(java.io.IOException.class, () -> store.register("c2", mapping(), null));
-        assertFalse(Files.readString(dir.resolve("clients.json")).contains("c2"));
+        assertFalse(Files.readString(dir.resolve("clients.json")).contains("\"c2\""));
         assertFalse(Files.exists(dir.resolve("mappings/c2.json")));
         assertTrue(store.registry().authenticate(key).isPresent(), "the running list is unchanged");
         assertNotNull(store.describe("c1").orElse(null));
+    }
+
+    @Test
+    void supabaseSettingsAreSetKeptAndRemoved(@TempDir Path dir) throws Exception {
+        ClientStore store = ClientStore.open(dir.resolve("clients.json"));
+        var sb = Json.MAPPER.readTree("{\"project_ref\":\"abcdefghijklmnopqrst\",\"logs\":[\"auth\",\"api\"],\"every_seconds\":30,\"extra\":\"dropped\"}");
+        store.register("shop-one", mapping(), null, sb);
+        var c = store.registry().find("shop-one").orElseThrow();
+        assertEquals("NIGRANI_SUPABASE_TOKEN_SHOP_ONE", c.supabase.tokenEnv(), "the token variable is named after the client");
+        assertEquals(30, c.supabase.everySeconds());
+        JsonNode shown = store.describe("shop-one").orElseThrow().get("supabase");
+        assertEquals("[\"auth\",\"api\"]", shown.get("logs").toString());
+        assertFalse(Files.readString(dir.resolve("clients.json")).contains("dropped"), "only the fields the puller reads are kept");
+
+        store.register("shop-one", mapping(), null, null);
+        assertNotNull(store.registry().find("shop-one").orElseThrow().supabase, "left out: kept");
+        store.register("shop-one", mapping(), null, com.fasterxml.jackson.databind.node.NullNode.getInstance());
+        assertNull(store.registry().find("shop-one").orElseThrow().supabase, "null: removed");
+        assertTrue(store.describe("shop-one").orElseThrow().get("supabase").isNull());
+    }
+
+    @Test
+    void badSupabaseSettingsAreRefusedAndChangeNothing(@TempDir Path dir) throws Exception {
+        ClientStore store = ClientStore.open(dir.resolve("clients.json"));
+        store.register("c1", mapping(), null);
+        String before = Files.readString(dir.resolve("clients.json"));
+        for (String bad : new String[]{"{\"project_ref\":\"Not-A-Ref\"}", "{\"project_ref\":\"abcdefghijklmnopqrst\",\"logs\":[\"storage\"]}",
+                "{\"project_ref\":\"abcdefghijklmnopqrst\",\"every_seconds\":5}", "{\"project_ref\":\"abcdefghijklmnopqrst\",\"logs\":\"api\"}", "\"abc\""}) {
+            ClientStore.Refused e = assertThrows(ClientStore.Refused.class, () -> store.register("c1", mapping(), null, Json.MAPPER.readTree(bad)), bad);
+            assertEquals(400, e.status);
+        }
+        assertEquals(before, Files.readString(dir.resolve("clients.json")));
+    }
+
+    @Test
+    void tokensCanComeFromTheSecretsFolder(@TempDir Path dir) throws Exception {
+        assertEquals("", Secrets.read(dir, "NIGRANI_SUPABASE_TOKEN_C1"), "no file: no token");
+        Files.writeString(dir.resolve("NIGRANI_SUPABASE_TOKEN_C1"), "  sbp_test_token\n");
+        assertEquals("sbp_test_token", Secrets.read(dir, "NIGRANI_SUPABASE_TOKEN_C1"));
+        assertEquals("", Secrets.read(dir, "../NIGRANI_SUPABASE_TOKEN_C1"), "only plain variable names");
+        assertEquals("", Secrets.read(dir, "lower"));
     }
 }

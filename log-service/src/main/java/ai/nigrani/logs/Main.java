@@ -45,7 +45,7 @@ public final class Main {
             case "receiver" -> runReceiver(cfg, clientStore(cfg));
             case "writer" -> runWriter(cfg, true);
             case "puller" -> {
-                if (runPullers(cfg, clientStore(cfg)) == 0) {
+                if (runPullers(cfg, clientStore(cfg)).count() == 0) {
                     LOG.warn("no client in {} has a \"supabase\" block with its token set yet; waiting for one to be added", cfg.clientsFile());
                 }
                 new java.util.concurrent.CountDownLatch(1).await();    // keep running: clients can be added later
@@ -53,8 +53,9 @@ public final class Main {
             case "all" -> {
                 Writer w = runWriter(cfg, false);
                 ClientStore store = clientStore(cfg);
-                runReceiver(cfg, store);
-                runPullers(cfg, store);
+                AdminApi admin = runReceiver(cfg, store);
+                Pullers pullers = runPullers(cfg, store);
+                if (admin != null) admin.pullers(pullers::info);
                 LOG.info("writer running alongside the receiver");
                 Runtime.getRuntime().addShutdownHook(new Thread(w::stop));
             }
@@ -133,19 +134,21 @@ public final class Main {
      * NIGRANI_ADMIN_PORT, default 127.0.0.1:8096) and clients can be added while running, so the service may
      * start with no clients yet.
      */
-    private static void runReceiver(Config cfg, ClientStore store) throws Exception {
+    private static AdminApi runReceiver(Config cfg, ClientStore store) throws Exception {
         String adminToken = env("NIGRANI_ADMIN_TOKEN", "");
         Topics.ensure(cfg);
         Receiver r = new Receiver(cfg, store::registry).start();
+        AdminApi admin = null;
         if (!adminToken.isEmpty()) {
             String host = env("NIGRANI_ADMIN_HOST", "127.0.0.1");
             int port = Integer.parseInt(env("NIGRANI_ADMIN_PORT", "8096"));
-            AdminApi admin = new AdminApi(store, r.ingestService(), adminToken).start(host, port);
+            admin = new AdminApi(store, r.ingestService(), adminToken).start(host, port);
             Runtime.getRuntime().addShutdownHook(new Thread(admin::close));
             LOG.info("admin API on http://{}:{}/admin/clients ({} clients now)", host, port, store.registry().all().size());
         }
         Runtime.getRuntime().addShutdownHook(new Thread(r::close));
         LOG.info("receiver listening on http://localhost:{}  (POST /ingest, GET /health) → Kafka {} topic {}", cfg.port(), cfg.kafka(), cfg.topic());
+        return admin;
     }
 
     /**
@@ -171,11 +174,13 @@ public final class Main {
 
     /**
      * One Supabase log puller per switched-on client with a "supabase" block, on its own thread, following the
-     * client list as it changes (Pullers). Its token comes from the environment variable the block names; a
-     * client whose variable is empty is skipped with a warning. NIGRANI_SUPABASE_API (default
+     * client list as it changes (Pullers). Its token comes from the environment variable the block names or, when
+     * that is empty, from a file of the same name in the secrets folder (NIGRANI_SECRETS_DIR, default the
+     * "secrets" folder next to clients.json), so a token can be added without a restart: the list is checked
+     * again every 30 s. A client without a token is skipped with a warning. NIGRANI_SUPABASE_API (default
      * https://api.supabase.com) and NIGRANI_STATE_DIR (default data/state).
      */
-    private static int runPullers(Config cfg, ClientStore store) {
+    private static Pullers runPullers(Config cfg, ClientStore store) {
         String apiBase = env("NIGRANI_SUPABASE_API", "https://api.supabase.com");
         java.nio.file.Path stateDir = java.nio.file.Path.of(env("NIGRANI_STATE_DIR", "data/state"));
         IngestService[] ingest = {null};
@@ -198,12 +203,52 @@ public final class Main {
                 public void stop() {
                     p.stop();
                 }
+
+                @Override
+                public java.time.Instant lastSuccess() {
+                    return p.lastSuccess();
+                }
+
+                @Override
+                public String lastError() {
+                    return p.lastError();
+                }
+
+                @Override
+                public long lines() {
+                    return p.queuedTotal();
+                }
             };
-        }, name -> env(name, ""));
+        }, tokens(cfg));
         store.onChange(pullers);
         pullers.accept(store.registry());
-        Runtime.getRuntime().addShutdownHook(new Thread(pullers::close));
-        return pullers.count();
+        var recheck = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "pullers-recheck");
+            t.setDaemon(true);
+            return t;
+        });
+        recheck.scheduleWithFixedDelay(() -> {
+            try {
+                pullers.accept(store.registry());
+            } catch (RuntimeException e) {
+                LOG.warn("checking the Supabase pullers failed: {}", e.toString());
+            }
+        }, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            recheck.shutdownNow();
+            pullers.close();
+        }));
+        return pullers;
+    }
+
+    /** Where a Supabase token is looked up: the environment first, then the secrets folder. */
+    static java.util.function.Function<String, String> tokens(Config cfg) {
+        java.nio.file.Path dir = java.nio.file.Path.of(env("NIGRANI_SECRETS_DIR",
+                cfg.clientsFile().toAbsolutePath().getParent().resolve("secrets").toString()));
+        return name -> {
+            String v = env(name, "");
+            return v.isEmpty() ? Secrets.read(dir, name) : v;
+        };
     }
 
     private static String env(String name, String fallback) {

@@ -26,6 +26,15 @@ public final class Pullers implements Consumer<ClientRegistry>, AutoCloseable {
     /** What a running puller needs to offer: run on its thread, and stop when asked. */
     public interface Job extends Runnable {
         void stop();
+
+        /** When it last fetched without an error, or null. */
+        default java.time.Instant lastSuccess() { return null; }
+
+        /** Its last error, or null after a good fetch. */
+        default String lastError() { return null; }
+
+        /** Lines it has queued since it started. */
+        default long lines() { return 0; }
     }
 
     /** Makes the puller for one client (the real one: SupabasePuller; tests pass a fake). */
@@ -40,6 +49,7 @@ public final class Pullers implements Consumer<ClientRegistry>, AutoCloseable {
     private final long joinMillis;
     private final Map<String, Running> running = new HashMap<>();
     private final Set<String> warnedNoToken = new HashSet<>();
+    private final Set<String> noToken = new HashSet<>();
 
     public Pullers(Factory factory, Function<String, String> env) {
         this(factory, env, 30_000);
@@ -56,13 +66,15 @@ public final class Pullers implements Consumer<ClientRegistry>, AutoCloseable {
     public synchronized void accept(ClientRegistry reg) {
         Map<String, SupabasePuller.Settings> want = new HashMap<>();
         Map<String, String> tokens = new HashMap<>();
+        noToken.clear();
         for (ClientRegistry.Client c : reg.all()) {
             if (c.supabase == null || !c.enabled) continue;
             String token = env.apply(c.supabase.tokenEnv());
             if (token == null || token.isBlank()) {
                 if (warnedNoToken.add(c.id + "/" + c.supabase.tokenEnv())) {
-                    LOG.warn("supabase {}: {} is not set, so its Supabase logs are not fetched", c.id, c.supabase.tokenEnv());
+                    LOG.warn("supabase {}: {} is not set (environment or secrets folder), so its Supabase logs are not fetched yet", c.id, c.supabase.tokenEnv());
                 }
+                noToken.add(c.id);
                 continue;
             }
             want.put(c.id, c.supabase);
@@ -105,6 +117,21 @@ public final class Pullers implements Consumer<ClientRegistry>, AutoCloseable {
             running.put(id, new Running(s, tokens.get(id), job, t));
             LOG.info("supabase {}: fetching {} logs of project {} every {} s", id, s.kinds(), s.projectRef(), s.everySeconds());
         }
+    }
+
+    /**
+     * What the dashboard may show about one client's puller: whether its token is found, whether it runs, when it
+     * last fetched, its last error and how many lines it queued. Never the token.
+     */
+    public synchronized Map<String, Object> info(String id) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        Running r = running.get(id);
+        m.put("token_set", r != null || !noToken.contains(id));
+        m.put("running", r != null);
+        m.put("last_success", r == null || r.job.lastSuccess() == null ? null : r.job.lastSuccess().toString());
+        m.put("last_error", r == null ? null : r.job.lastError());
+        m.put("lines", r == null ? 0 : r.job.lines());
+        return m;
     }
 
     /** How many pullers run now. */

@@ -192,7 +192,19 @@ public final class ClientStore {
      * key; an existing one keeps its key. {@code rate} null keeps the current limit (or the default).
      */
     public synchronized Result register(String id, JsonNode mapping, Integer rate) throws IOException, Refused {
+        return register(id, mapping, rate, null);
+    }
+
+    /**
+     * As above, and also where to fetch the client's own Supabase logs. {@code supabase}: null (left out) keeps
+     * what is there; a JSON null removes it; an object sets it: {project_ref, logs?, every_seconds?,
+     * backfill_hours?, token_env?}. Without token_env the token is read from
+     * NIGRANI_SUPABASE_TOKEN_&lt;CLIENT_ID&gt; (an environment variable or a file of that name in the secrets
+     * folder). The token itself never comes through here.
+     */
+    public synchronized Result register(String id, JsonNode mapping, Integer rate, JsonNode supabase) throws IOException, Refused {
         checkId(id);
+        ObjectNode sbBlock = supabase == null || supabase.isNull() ? null : supabaseBlock(id, supabase);
         if (rate != null && (rate < 1 || rate > MAX_RATE)) throw new Refused(400, "rate_limit_per_sec must be between 1 and " + MAX_RATE);
         if (mapping == null || !mapping.isObject()) throw new Refused(400, "mapping must be a JSON object (the client's log-mapping.json)");
         try {
@@ -216,11 +228,44 @@ public final class ClientStore {
         } else if (rate != null) {
             entry.put("rate_limit_per_sec", rate);
         }
+        if (sbBlock != null) entry.set("supabase", sbBlock);
+        else if (supabase != null) entry.remove("supabase");
         hint = entry.path("key_hint").asText(null);
         String mappingFile = "mappings/" + id + ".json";
         entry.put("mapping_file", mappingFile);
         commit(root, mappingFile, mapping);
         return new Result(id, created, key, hint);
+    }
+
+    /** The token variable a client's Supabase block uses when it names none: NIGRANI_SUPABASE_TOKEN_SHOP_SMART. */
+    public static String defaultTokenEnv(String id) {
+        return "NIGRANI_SUPABASE_TOKEN_" + id.toUpperCase(java.util.Locale.ROOT).replace('-', '_');
+    }
+
+    /** Check a Supabase block and keep only the fields the puller reads. */
+    private static ObjectNode supabaseBlock(String id, JsonNode in) throws Refused {
+        if (!in.isObject()) throw new Refused(400, "supabase must be a JSON object, or null to stop fetching Supabase logs");
+        ObjectNode b = ((ObjectNode) in).deepCopy();
+        if (!b.hasNonNull("token_env") || b.get("token_env").asText("").isBlank()) b.put("token_env", defaultTokenEnv(id));
+        if (b.has("logs") && !b.get("logs").isArray()) throw new Refused(400, "supabase.logs must be a list: api, auth and/or postgres");
+        SupabasePuller.Settings s;
+        try {
+            s = SupabasePuller.Settings.of(b);
+        } catch (IllegalArgumentException e) {
+            throw new Refused(400, "supabase: " + e.getMessage());
+        }
+        return settingsJson(s);
+    }
+
+    static ObjectNode settingsJson(SupabasePuller.Settings s) {
+        ObjectNode o = Json.MAPPER.createObjectNode();
+        o.put("project_ref", s.projectRef());
+        o.put("token_env", s.tokenEnv());
+        ArrayNode logs = o.putArray("logs");
+        s.kinds().forEach(k -> logs.add(k.name().toLowerCase(java.util.Locale.ROOT)));
+        o.put("every_seconds", s.everySeconds());
+        o.put("backfill_hours", s.backfillHours());
+        return o;
     }
 
     /** A new key for an existing client; the old key stops working at once. */
@@ -263,7 +308,17 @@ public final class ClientStore {
         o.put("mapping_file", c.path("mapping_file").asText(null));
         o.put("key_hint", c.path("key_hint").asText(null));
         o.put("key_created_at", c.path("key_created_at").asText(null));
-        o.put("supabase", c.hasNonNull("supabase"));
+        // where its Supabase logs are fetched from, or null (no token here: only the variable's name)
+        JsonNode sb = c.get("supabase");
+        if (sb == null || sb.isNull()) {
+            o.putNull("supabase");
+        } else {
+            try {
+                o.set("supabase", settingsJson(SupabasePuller.Settings.of(sb)));
+            } catch (IllegalArgumentException e) {
+                o.putNull("supabase");
+            }
+        }
         return o;
     }
 

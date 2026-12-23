@@ -105,6 +105,19 @@ class ClientConfig(unittest.TestCase):
         e["linked"][0] = {"table": "appointments", "via_auth": "user_id", "label": "A", "on_erasure": "delete"}
         self.refused("needs principal.auth_link", entity=e)
 
+    def test_supabase_log_settings(self):
+        logs = {"source": "log_service", "supabase": {"project_ref": "abcdefghijklmnopqrst", "logs": ["postgres", "auth"]}}
+        self.write(client={**CLIENT, "logs": logs})
+        got = cc.load_client(self.dir)["client"]["logs"]["supabase"]
+        self.assertEqual(got, {"project_ref": "abcdefghijklmnopqrst", "logs": ["auth", "postgres"], "every_seconds": 60, "backfill_hours": 1})
+        self.refused("logs.supabase", "needs logs.source log_service",
+                     client={**CLIENT, "logs": {"source": "guardrail_tables", "supabase": logs["supabase"]}})
+        for bad, says in (({"project_ref": "https://x.supabase.co"}, "project_ref"), ({"project_ref": "abcdefghijklmnopqrst", "logs": ["storage"]}, "logs must"),
+                          ({"project_ref": "abcdefghijklmnopqrst", "logs": []}, "logs must"),
+                          ({"project_ref": "abcdefghijklmnopqrst", "every_seconds": 5}, "every_seconds"),
+                          ({"project_ref": "abcdefghijklmnopqrst", "backfill_hours": True}, "backfill_hours")):
+            self.refused("logs.supabase", says, client={**CLIENT, "logs": {"source": "log_service", "supabase": bad}})
+
     def test_missing_folder_and_bad_json(self):
         with self.assertRaises(cc.ConfigError) as e:
             cc.load_client(self.dir / "nope")

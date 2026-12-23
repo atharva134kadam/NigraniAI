@@ -4,6 +4,8 @@ target/
 data/
 # real client keys live only on the machine
 config/clients.json
+# Supabase access tokens, one file per token (NIGRANI_SECRETS_DIR)
+config/secrets/
 .env
 *.log
 # production secrets (deploy/make-secrets.sh)

@@ -92,10 +92,10 @@ curl -X POST -H "Authorization: Bearer $T" localhost:8096/admin/clients/hotel-on
 | Call | Does |
 |---|---|
 | `GET /admin/clients`, `GET /admin/clients/{id}` | the clients: id, on/off, rate limit, mapping file, the key's last 4 characters and date (never the key or its hash) |
-| `PUT /admin/clients/{id}` | add a client (201, with its key) or change its mapping and rate limit (200, key unchanged) |
+| `PUT /admin/clients/{id}` | add a client (201, with its key) or change its mapping and rate limit (200, key unchanged); an optional `supabase` block sets where its Supabase logs are fetched from (`null` stops it, leaving it out keeps it) |
 | `POST /admin/clients/{id}/key` | a new key, shown once; the old key is refused from then on |
 | `POST /admin/clients/{id}/disable`, `…/enable` | stop or resume accepting its logs; its entry and stored logs stay |
-| `GET /admin/clients/{id}/status` | lines accepted (wizard test lines apart) and refused since the service started, the last line's time, the last refusal |
+| `GET /admin/clients/{id}/status` | lines accepted (wizard test lines apart) and refused since the service started, the last line's time, the last refusal; with a `supabase` block, its puller: token found, running, last fetch, last error, lines |
 
 **Hand edits apply too.** The service checks `clients.json` and the mapping files it names every 5 seconds
 (`NIGRANI_CLIENTS_CHECK_SECONDS`) and loads them when they change: a new client's key works, a removed or
@@ -222,9 +222,19 @@ errors, slow statements, logins by the client's own roles, and pgAudit records i
 
 1. The client makes a **Supabase access token** (Account → Access Tokens) that only has their project and
    **Logs: read only**. Nothing else is needed: no service key, no database password.
-2. Put the token in the log service's environment, never in a file in git:
-   `NIGRANI_SUPABASE_TOKEN_HOTEL=sbp_…`
-3. Add a `supabase` block to the client in `config/clients.json`:
+2. Put the token on the log service's server, never in git and never in the dashboard. Either in its
+   environment, `NIGRANI_SUPABASE_TOKEN_HOTEL=sbp_…`, or as a file named like the variable in the secrets
+   folder (`config/secrets/` next to `clients.json`, or `NIGRANI_SECRETS_DIR`), holding only the token:
+   ```bash
+   install -d -m 700 config/secrets
+   (umask 077; printf '%s\n' 'sbp_…' > config/secrets/NIGRANI_SUPABASE_TOKEN_HOTEL)
+   ```
+   A file is picked up within 30 seconds, without a restart. In Docker the folder is
+   `${NIGRANI_CONFIG_DIR}/secrets`, owned by user 10001.
+3. Turn it on in the **setup wizard** (Logs step: "Also fetch this project's logs"), which sends the block
+   below through the admin API on Activate or Edit setup. The token's name is then
+   `NIGRANI_SUPABASE_TOKEN_<CLIENT_ID>` (capitals, `-` as `_`). Or add the block to the client in
+   `config/clients.json` by hand:
 
 ```json
 { "client_id": "hotel", "key_sha256": "…", "rate_limit_per_sec": 2000,
@@ -340,7 +350,8 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `NIGRANI_ARCHIVE_KEEP_DAYS` | `400` | archive files older than this are removed (at least 365) |
 | `NIGRANI_STATE_DIR` | `data/state` | the Supabase pullers' bookmarks |
 | `NIGRANI_SUPABASE_API` | `https://api.supabase.com` | Supabase Management API address |
-| the client's `token_env` | | that client's Supabase access token (Logs: read only) |
+| the client's `token_env` | | that client's Supabase access token (Logs: read only); or a file of that name in the secrets folder |
+| `NIGRANI_SECRETS_DIR` | `secrets` next to `clients.json` | where token files are looked for when the variable is empty |
 | `NIGRANI_ADMIN_TOKEN` | | turns on the admin API (32+ characters); without it, clients come only from `clients.json` at start-up |
 | `NIGRANI_CLIENTS_CHECK_SECONDS` | `5` | how often hand edits of `clients.json` and mappings are looked for (0 = only at start-up) |
 | `NIGRANI_ADMIN_HOST` / `_PORT` | `127.0.0.1` / `8096` | where the admin API listens; keep it off the public internet |
@@ -366,6 +377,7 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `ClientRegistry.java` | API keys (SHA-256 only), rate limits, each client's mapping, switched-off clients |
 | `ClientStore.java` | the live client list; adds and changes clients while running, writing files safely, and follows hand edits |
 | `Pullers.java` | one Supabase puller per client, started and stopped as the client list changes |
+| `Secrets.java` | reads Supabase tokens kept as files in the secrets folder |
 | `AdminApi.java` | the admin API (add a client, new key, on/off, status) on its own port |
 | `LogMapper.java` | client fields → NigraniAI fields, times, levels |
 | `LogValidator.java` | checks a line, masks it, fills server fields, puts columns in table order |
@@ -393,7 +405,7 @@ Every one of the 60,000 emails was masked and every database statement stored wi
 | `Metrics.java` | the counters behind `GET /metrics` |
 | `tools/load_test.py` | the load test (section 8) |
 
-Tests: `mvn test` (120 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
+Tests: `mvn test` (124 tests: masking, mapping, validation, database activity, SQL templates, pgAudit, the
 PostgreSQL, MySQL and MariaDB log readers, metrics, the Supabase puller against a fake logs API, keys, file sink, writer retries, ingest, the admin API, safe client-list changes, hand edits and pullers following the list,
 Kafka sign-in settings and the production check, S3 signing against AWS's published example and a fake S3), and with ClickHouse running `NIGRANI_TEST_CLICKHOUSE=1 mvn test` (14 more against the real
 ClickHouse: storing rows in both tables, clients kept apart, and the archive: old days moved, recent ones kept, late

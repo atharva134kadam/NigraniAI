@@ -141,6 +141,8 @@ class LiveClientListTest {
         store.onChange(pullers);
         pullers.accept(store.registry());
         assertEquals(java.util.Set.of("a"), pullers.clients(), "only clients with a supabase block");
+        assertEquals(Boolean.TRUE, pullers.info("a").get("running"));
+        assertFalse(pullers.info("a").toString().contains("sbp_secret"), "never the token");
 
         write(f, entry("a", h, supabase("projectaaaaaaaaaaaaa", 120)), entry("b", h2, ""));
         store.reloadIfChanged();
@@ -165,6 +167,8 @@ class LiveClientListTest {
         Pullers none = new Pullers((id, s, t) -> new FakeJob(), name -> null, 1000);
         none.accept(reg);
         assertEquals(0, none.count(), "token not set");
+        assertEquals(Boolean.FALSE, none.info("a").get("token_set"));
+        assertEquals(Boolean.FALSE, none.info("a").get("running"));
         Pullers failing = new Pullers((id, s, t) -> {
             throw new java.io.IOException("state dir not writable");
         }, name -> "sbp_x", 1000);

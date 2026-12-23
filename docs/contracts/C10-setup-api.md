@@ -49,6 +49,12 @@ Errors are `400 {"error": "<plain sentence>"}`. Passwords and keys never appear 
   column it names, including each hop's `to`, must exist in the last scan.
 - **`consent`**: where the main kind of person's consent is recorded. In version 1 drafts these may still
   come inside `entity_map.erasure`.
+- **`client.logs`**: `{"source": "log_service" | "guardrail_tables"}`, and with the log service optionally
+  `"supabase": {"project_ref", "logs": ["api", "auth", "postgres"], "every_seconds": 15-3600, "backfill_hours": 0-168}`:
+  the log service then fetches the project's own Supabase logs. Activate, Edit setup and rollback send it
+  through the admin API (`null` when it was removed). The access token never goes through the dashboard: the
+  log service's admin puts it in `NIGRANI_SUPABASE_TOKEN_<CLIENT_ID>` or in a file of that name in its
+  secrets folder. Activate's `log_service.supabase` repeats the settings with that name.
 - **`events`**: the client's names for the events D5 and D7 watch (C7). An event left out keeps its
   detector off, with the reason shown in the page plan.
 - **Rules:** built from the template (or the template's reference setup when the database matches it).
