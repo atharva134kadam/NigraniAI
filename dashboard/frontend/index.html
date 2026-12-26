@@ -14,7 +14,7 @@
   try { const t = localStorage.getItem("theme"); document.documentElement.dataset.theme = t === "dark" || t === "cyber" ? t : "light"; }
   catch { document.documentElement.dataset.theme = "light"; }
 </script>
-<link rel="stylesheet" href="style.css?v=94">
+<link rel="stylesheet" href="style.css?v=95">
 <script src="config.js?v=17"></script>
 </head>
 <body>
@@ -91,10 +91,11 @@
 
 <!-- ============ APP ============ -->
 <div id="appView" class="app" hidden>
-  <aside class="side">
+  <aside class="side" id="side" aria-label="Navigation">
     <div class="side-brand">
       <span class="logo mark"><img src="assets/nigrani-eye-300.png" srcset="assets/nigrani-eye-300.png 1x, assets/nigrani-eye-900.png 3x" alt="" width="56" height="28"></span>
       <span class="sb-txt"><strong>NigraniAI</strong><small id="wsName"></small></span>
+      <button id="navClose" class="icon-btn nav-close" type="button" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
     <nav id="nav" aria-label="Main">
       <button data-view="dashboard" class="on" aria-label="Dashboard"><svg><use href="#i-grid"/></svg><span>Dashboard</span></button>
@@ -130,10 +131,14 @@
       </button>
     </div>
   </aside>
+  <div id="navScrim" class="nav-scrim" hidden></div>
 
   <main class="main" id="main" tabindex="-1">
     <header class="top">
-      <h2 id="viewTitle">Dashboard</h2>
+      <div class="top-l">
+        <button id="navToggle" class="icon-btn nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <h2 id="viewTitle">Dashboard</h2>
+      </div>
       <div class="top-r">
         <span id="tStatus" class="tstatus"></span>
         <span id="liveLat" class="lat" role="status" aria-live="off" title="Round trip to the NigraniAI server" hidden><i></i><b>–</b><small>ms</small></span>
@@ -473,6 +478,6 @@
 <script src="billing.js?v=4"></script>
 <script src="setup.js?v=13"></script>
 <script src="pageplan.js?v=2"></script>
-<script src="app.js?v=75"></script>
+<script src="app.js?v=76"></script>
 </body>
 </html>
