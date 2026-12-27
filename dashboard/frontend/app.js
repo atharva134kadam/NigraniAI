@@ -240,6 +240,34 @@ function billingBanner() {
   el.innerHTML = `<span><b>${bl.restricted ? "Free-plan limits apply:" : "Invoice overdue:"}</b> ₹${Number(bl.amount_due).toLocaleString("en-IN")} unpaid.${bl.restricted ? " Pay to restore your plan; monitoring keeps running." : bl.limit_on ? ` Free-plan limits from ${new Date(bl.limit_on).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} if unpaid.` : ""}</span><button class="link" onclick="Usage.openBilling()">Pay now</button>`;
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// The navigation menu on screens up to 1100 px wide: ☰ opens the sidebar over the page; the backdrop, ✕,
+// Escape, choosing a page or Back close it. While it's open the page behind can't be scrolled or tabbed into.
+const Nav = (() => {
+  const app = $("appView"), toggle = $("navToggle"), wide = matchMedia("(min-width:1101px)");
+  const isOpen = () => app.classList.contains("nav-open");
+  const set = (open, focusBack = false) => {
+    if (open === isOpen()) return;
+    app.classList.toggle("nav-open", open);
+    toggle.setAttribute("aria-expanded", open);
+    toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    $("navScrim").hidden = !open;
+    $("main").inert = open;
+    document.body.classList.toggle("nav-lock", open);
+    if (open) (document.querySelector("#nav button.on:not([hidden])") || $("navClose")).focus();
+    else if (focusBack) toggle.focus();
+  };
+  toggle.onclick = () => set(!isOpen());
+  $("navClose").onclick = () => set(false, true);
+  $("navScrim").onclick = () => set(false, true);
+  // Capture phase, so an open account menu gets the first Escape (account.js closes it) and the menu the next.
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isOpen() && $("acctMenu").hidden) set(false, true); }, true);
+  wide.addEventListener("change", () => set(false));
+  // Choosing a page or an account item closes it (not other page changes, such as the one after sign-in).
+  $("side").addEventListener("click", (e) => {
+    if (isOpen() && e.target.closest("#nav button, #acctMenu [data-acct], #logoutBtn")) { set(false); $("main").focus({ preventScroll: true }); }
+  });
+  return { close: () => set(false) };
+})();
 function show(view, opts = {}) {
   if (CLIENT?.setup_required && view !== "setup" && view !== "account") view = "setup";
   if (view === "setup" && CLIENT && !CLIENT.setup_required && !ME?.root) view = "dashboard";   // Edit setup is for the root user
@@ -275,6 +303,7 @@ function show(view, opts = {}) {
 }
 document.querySelectorAll("#nav button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
 window.addEventListener("popstate", () => {
+  Nav.close();
   const v = location.hash.slice(1);
   if (session && !$("appView").hidden && TITLES[v] && v !== currentView) show(v, { fromHistory: true });
 });

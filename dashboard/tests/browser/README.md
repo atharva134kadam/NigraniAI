@@ -14,7 +14,7 @@ node tests/browser/run.mjs phone keyboard   # some of them
 |---|---|
 | `pages` | Every page in the navigation opens and has content, and shows what this copy's page plan says (a card when not available, a banner when limited, neither when full) |
 | `plan` | With the made-up plan in `plans/limited.json`: navigation marks, Not available cards that make no data requests, Limited banners and their `pp-off-*` classes, Dashboard cards hidden |
-| `phone` | Every page at 390 × 844: nothing is wider than the screen (wide tables inside a scrolling box are fine). Screenshots go to `out/` |
+| `phone` | Every page on a phone (390 px), a tablet (820 px) and a small laptop (1024 px): nothing is wider than the screen (wide tables inside a scrolling box are fine) and the page title stays on one line. The ☰ menu opens with every page and its name, reaches sign-out, blocks the page behind it, and closes on Escape with focus back on ☰; on the tablet and laptop the sidebar is a narrow icon rail. Screenshots go to `out/` |
 | `keyboard` | The skip link comes first and moves focus to the page; every page in the navigation can be reached; every control on every page has a name and a visible focus ring; Escape closes the account menu |
 | `wizard` | The Setup wizard on its demo answers (`?mock=setup`, `frontend/setup-fixtures/`), from Company to Review |
 | `edit` | Edit setup on a copy that is set up: the steps, the locked template, the Versions tab. It reads only: nothing is saved or applied |

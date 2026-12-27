@@ -5,7 +5,7 @@
 // Suites (all by default):
 //   pages     every page in the navigation opens, shows content, and follows the page plan (C7)
 //   plan      a made-up limited plan (plans/limited.json): Not available cards, Limited banners, nav marks
-//   phone     every page at 390 px wide: nothing wider than the screen
+//   phone     every page at 390, 820 and 1024 px: nothing wider than the screen; ☰ menu and icon rail work
 //   keyboard  skip link first, every control reachable, named and with a focus ring, Escape closes the menu
 //   wizard    the 11-step Setup wizard on demo answers (?mock=setup), Company to Review
 //   edit      Edit setup on a copy that is set up: steps, Versions (reads only, never applies)
@@ -195,26 +195,54 @@ const suites = {
     } finally { b.close(); }
   },
 
-  // A phone, 390 x 844: no page is wider than the screen. Things inside a scrolling box (wide tables) are fine.
+  // Smaller screens: a phone (390 x 844), a tablet (820) and a small laptop (1024). No page is wider than the
+  // screen (things inside a scrolling box, like wide tables, are fine), and the navigation works at each size:
+  // on the phone ☰ opens a menu with every page, the account button and sign-out, and Escape closes it; on the
+  // tablet and laptop the sidebar is a narrow icon rail and ☰ opens the full menu over the page.
   async phone() {
-    const b = await browser({ width: 390, height: 844, mobile: true });
-    try {
-      await b.signIn();
-      for (const v of [...await b.pages(), "account"]) {
-        const m = b.mark();
-        await b.open(v);
-        const r = await b.ev(`const W = document.documentElement.clientWidth, out = [];
-          const clipped = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if (o === "auto" || o === "scroll" || o === "hidden") return true; } return false; };
-          for (const el of document.querySelectorAll("#view-${v} *, .top *, .side *")) {
-            const r = el.getBoundingClientRect();
-            if (r.width && r.right > W + 1 && !clipped(el) && getComputedStyle(el).position !== "fixed") out.push((el.id ? "#" + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/).join(".") : "")) + " " + Math.round(r.right) + "px");
-          }
-          return { wide: document.documentElement.scrollWidth > W + 1, W, sw: document.documentElement.scrollWidth, out: [...new Set(out)].slice(0, 6) }`);
-        await b.shot(`phone-${v}`);
-        const bad = b.since(m);
-        ok(`${v} fits ${r.W} px`, !r.wide && !r.out.length && !bad.length, [r.wide && `page is ${r.sw} px wide`, ...r.out, ...bad].filter(Boolean).join("; "));
-      }
-    } finally { b.close(); }
+    for (const [width, height, kind] of [[390, 844, "phone"], [820, 1180, "tablet"], [1024, 1366, "laptop"]]) {
+      console.log(`  ${kind}, ${width} px`);
+      const b = await browser({ width, height, mobile: true });
+      try {
+        await b.signIn();
+        const nav = await b.ev(`const side = document.querySelector(".side"), t = document.getElementById("navToggle"), vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+          const before = { toggle: vis(t), side: vis(side), sideW: Math.round(side.getBoundingClientRect().width) };
+          t.click(); await new Promise((r) => setTimeout(r, 300));
+          const pages = [...document.querySelectorAll("#nav button:not([hidden])")];
+          const open = { expanded: t.getAttribute("aria-expanded"), side: vis(side), labels: pages.filter((p) => vis(p.querySelector("span"))).length, pages: pages.length,
+            acct: vis(document.getElementById("acctBtn")), inert: document.getElementById("main").inert, focusIn: side.contains(document.activeElement) };
+          return { before, open };`);
+        await b.shot(`${kind}-menu`);
+        Object.assign(nav, await b.ev(`const t = document.getElementById("navToggle"), vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+          document.getElementById("acctBtn").click(); await new Promise((r) => setTimeout(r, 200));
+          const out = vis(document.getElementById("logoutBtn"));
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          await new Promise((r) => setTimeout(r, 200));
+          const stillOpen = document.getElementById("appView").classList.contains("nav-open");
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          await new Promise((r) => setTimeout(r, 300));
+          return { out, stillOpen, closed: !document.getElementById("appView").classList.contains("nav-open") && !document.getElementById("main").inert, back: document.activeElement === t };`));
+        ok(`☰ shows${kind === "phone" ? " and the sidebar is hidden" : ", sidebar is a narrow rail"}`, nav.before.toggle && (kind === "phone" ? !nav.before.side : nav.before.side && nav.before.sideW <= 80), JSON.stringify(nav.before));
+        ok("☰ opens the menu: every page with its name, the account button, page behind blocked", nav.open.expanded === "true" && nav.open.side && nav.open.labels === nav.open.pages && nav.open.pages > 0 && nav.open.acct && nav.open.inert && nav.open.focusIn, JSON.stringify(nav.open));
+        ok("sign-out reachable from the menu", nav.out);
+        ok("Escape closes the account menu first, then the menu, and focus goes back to ☰", nav.stillOpen && nav.closed && nav.back, JSON.stringify({ stillOpen: nav.stillOpen, closed: nav.closed, back: nav.back }));
+        for (const v of [...await b.pages(), "account"]) {
+          const m = b.mark();
+          await b.open(v);
+          const r = await b.ev(`const W = document.documentElement.clientWidth, out = [];
+            const clipped = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if (o === "auto" || o === "scroll" || o === "hidden") return true; } return false; };
+            for (const el of document.querySelectorAll("#view-${v} *, .top *, .side *")) {
+              const r = el.getBoundingClientRect();
+              if (r.width && r.right > W + 1 && !clipped(el) && getComputedStyle(el).position !== "fixed") out.push((el.id ? "#" + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/).join(".") : "")) + " " + Math.round(r.right) + "px");
+            }
+            const h = document.getElementById("viewTitle"), oneLine = h.getBoundingClientRect().height < parseFloat(getComputedStyle(h).fontSize) * 2;
+            return { wide: document.documentElement.scrollWidth > W + 1, W, sw: document.documentElement.scrollWidth, out: [...new Set(out)].slice(0, 6), oneLine }`);
+          await b.shot(`${kind}-${v}`);
+          const bad = b.since(m);
+          ok(`${v} fits ${r.W} px`, !r.wide && !r.out.length && r.oneLine && !bad.length, [r.wide && `page is ${r.sw} px wide`, !r.oneLine && "title wraps", ...r.out, ...bad].filter(Boolean).join("; "));
+        }
+      } finally { b.close(); }
+    }
   },
 
   // Keyboard use, checked in the page itself (headless Chrome doesn't deliver real key presses to the signed-in
